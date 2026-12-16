@@ -1,0 +1,11 @@
+{
+  "sonar": {
+    "host": "https://sonarcloud.io",
+    "organization": "your-org",
+    "projectKey": "your-org_your-repo"
+  },
+  "repoDir": "../target-repo",
+  "stateDir": ".nightshift-state",
+  "maxPrs": 10,
+  "model": "ollama:qwen3:8b"
+}

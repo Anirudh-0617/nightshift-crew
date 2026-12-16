@@ -5,8 +5,12 @@
   "engines": {
     "node": ">=22.18"
   },
+  "bin": {
+    "nightshift": "dist/cli.js"
+  },
   "scripts": {
     "build": "tsc",
+    "night": "node dist/cli.js run",
     "test": "vitest run"
   },
   "dependencies": {

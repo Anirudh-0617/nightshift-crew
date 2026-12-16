@@ -17,6 +17,13 @@ if (a[0] === "pr" && a[1] === "list") {
     ),
   );
 } else if (a[0] === "pr" && a[1] === "create") {
+  const failN = Number(process.env.FAKE_GH_FAIL_CREATE ?? 0);
+  if ((st.createFailures ?? 0) < failN) {
+    st.createFailures = (st.createFailures ?? 0) + 1;
+    save();
+    console.error("network hiccup");
+    process.exit(1);
+  }
   const n = st.prs.length + 1;
   st.prs.push({ number: n, url: `https://example.test/pr/${n}`, head: opt("--head"), state: "open" });
   console.log(`https://example.test/pr/${n}`);

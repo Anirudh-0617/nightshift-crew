@@ -71,6 +71,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   delete process.env.FAKE_GH_STATE;
+  delete process.env.FAKE_GH_FAIL_CREATE;
   delete process.env.FAKE_TIRION_LOG;
   rmSync(base, { recursive: true, force: true });
 });
@@ -95,4 +96,21 @@ test("end to end: one fix ready, one needs human; rerun does not redo work", asy
   expect(r2).toMatchObject({ fixed: 1, needsHuman: 1 });
   expect(tirionRuns()).toBe(2);
   expect(creates()).toBe(2);
+}, 60_000);
+
+test("pr create failing once is retried and succeeds", async () => {
+  process.env.FAKE_GH_FAIL_CREATE = "1";
+  const sleeps: number[] = [];
+  const r = await runCrew({ ...cfg, sleep: async (ms) => void sleeps.push(ms) });
+  expect(r).toMatchObject({ fixed: 1, needsHuman: 1, failed: 0 });
+  expect(sleeps).toContain(30_000);
+}, 60_000);
+
+test("pr create always failing: night continues, report lists Failed", async () => {
+  process.env.FAKE_GH_FAIL_CREATE = "999";
+  const r = await runCrew(cfg);
+  expect(r).toMatchObject({ fixed: 0, needsHuman: 0, failed: 2 });
+  expect(readFileSync(r.reportPath, "utf8")).toContain("## Failed");
+  const log = readFileSync(join(cfg.stateDir, "run-log.jsonl"), "utf8");
+  expect(log).toContain("step.error");
 }, 60_000);

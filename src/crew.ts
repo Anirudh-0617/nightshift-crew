@@ -68,6 +68,23 @@ async function agentText(
   return String(out.content ?? "").trim();
 }
 
+async function retrying<T>(
+  cfg: CrewConfig,
+  retries: number,
+  delayMs: number,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const sleep = cfg.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let n = 0; ; n++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (n >= retries) throw e;
+      await sleep(delayMs);
+    }
+  }
+}
+
 export async function runCrew(
   cfg: CrewConfig,
 ): Promise<{ reportPath: string; fixed: number; needsHuman: number; failed: number; skipped: number }> {
@@ -81,7 +98,9 @@ export async function runCrew(
     {
       id: "scout",
       kind: "activity",
-      run: async () => ({ issues: json(await searchIssues(cfg.sonar)) }),
+      run: async () => ({
+        issues: json(await retrying(cfg, 3, 60_000, () => searchIssues(cfg.sonar))),
+      }),
     },
     {
       id: "triage",
@@ -139,10 +158,8 @@ export async function runCrew(
     },
   });
 
-  const verifyStep = (issue: SonarIssue): NightStep => ({
-    id: `verify:${issue.key}`,
-    kind: "activity",
-    run: async (prior): Promise<VerifyResult> => {
+  const verifyStep = (issue: SonarIssue): NightStep => {
+    const body = async (prior: Record<string, unknown>): Promise<VerifyResult> => {
       const fix = prior[`fix:${issue.key}`] as FixResult;
       if (!fix.ok) return { status: "failed", reason: fix.reason ?? "fix failed" };
       const worktree = join(
@@ -153,29 +170,45 @@ export async function runCrew(
       if (!tests.ok) {
         return { status: "failed", reason: `tests failed (exit ${tests.exitCode}): ${tests.outputTail.slice(-300)}` };
       }
-      await pushBranch(worktree, fix.branch);
+      await retrying(cfg, 1, 30_000, () => pushBranch(worktree, fix.branch));
       const link = `${cfg.sonar.host.replace(/\/+$/, "")}/project/issues?id=${encodeURIComponent(cfg.sonar.projectKey)}&issues=${issue.key}&open=${issue.key}`;
-      const pr = await openPr(worktree, {
-        branch: fix.branch,
-        title: `fix(sonar): ${issue.rule} in ${filePath(issue)}`,
-        body: `Fixes SonarQube issue ${issue.key}: ${issue.message}\n\n${link}\n\nBuilt by Tirion, orchestrated by Omega`,
-        gh: cfg.gh,
-      });
+      const pr = await retrying(cfg, 1, 30_000, () =>
+        openPr(worktree, {
+          branch: fix.branch,
+          title: `fix(sonar): ${issue.rule} in ${filePath(issue)}`,
+          body: `Fixes SonarQube issue ${issue.key}: ${issue.message}\n\n${link}\n\nBuilt by Tirion, orchestrated by Omega`,
+          gh: cfg.gh,
+        }),
+      );
       const gate = await waitForGate(() => getQualityGate(cfg.sonar, { pullRequest: pr.number }), {
         timeoutMs: cfg.gateTimeoutMs,
         intervalMs: cfg.gateIntervalMs,
         sleep: cfg.sleep,
       });
       if (gate === "OK") return { status: "fixed", prUrl: pr.url, gate };
-      await closePr(
-        worktree,
-        pr.number,
-        `Closed by Night Shift Crew: SonarQube quality gate result was ${gate}. Needs human review.`,
-        cfg.gh,
+      await retrying(cfg, 1, 30_000, () =>
+        closePr(
+          worktree,
+          pr.number,
+          `Closed by Night Shift Crew: SonarQube quality gate result was ${gate}. Needs human review.`,
+          cfg.gh,
+        ),
       );
       return { status: "needs_human", prUrl: pr.url, gate, reason: `quality gate ${gate}` };
-    },
-  });
+    };
+    return {
+      id: `verify:${issue.key}`,
+      kind: "activity",
+      run: async (prior): Promise<VerifyResult> => {
+        try {
+          return await body(prior);
+        } catch (e) {
+          appendRunLog(runLogPath, { event: "step.error", stepId: `verify:${issue.key}`, message: errMsg(e) });
+          return { status: "failed", reason: errMsg(e) };
+        }
+      },
+    };
+  };
 
   const reportStep: NightStep = {
     id: "report",
