@@ -1,0 +1,245 @@
+import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { runAgent, type ModelProvider } from "@future-agi/omega-core";
+import { changedFiles, createWorktree, runTirionHeadless } from "./fixer.js";
+import { runNight, type NightStep } from "./night.js";
+import { renderMorningReport } from "./report.js";
+import { appendRunLog } from "./runlog.js";
+import { getQualityGate, searchIssues, type SonarConfig, type SonarIssue } from "./sonar.js";
+import { triage } from "./triage.js";
+import { closePr, openPr, pushBranch, runTests, waitForGate } from "./verifier.js";
+
+export type CrewConfig = {
+  sonar: SonarConfig;
+  repoDir: string;
+  worktreesDir?: string;
+  epochId: string;
+  stateDir: string;
+  maxPrs?: number;
+  provider: ModelProvider;
+  modelId: string;
+  tirionBin?: string;
+  gh?: string;
+  testCmd?: string[];
+  gateTimeoutMs?: number;
+  gateIntervalMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+};
+
+type FixResult = { ok: boolean; branch: string; reason?: string };
+type VerifyResult = {
+  status: "fixed" | "needs_human" | "failed";
+  prUrl?: string;
+  gate?: string;
+  reason?: string;
+};
+type Triaged = { selected: SonarIssue[]; skipped: { issue: SonarIssue; reason: string }[] };
+
+const TEST_FILE = /(^|\/)(test|tests|__tests__)\/|\.(test|spec)\.[a-z]+$/;
+
+const json = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const filePath = (i: SonarIssue) => i.component.slice(i.component.indexOf(":") + 1);
+const branchFor = (i: SonarIssue) =>
+  `nightshift/${i.key.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}`;
+
+const RULES = [
+  "Fix only this issue.",
+  "Touch only the reported file plus its tests.",
+  "Run the tests.",
+  "Do not commit or push.",
+];
+
+function templateSpec(i: SonarIssue): string {
+  return `Fix SonarQube issue ${i.key} (${i.rule}, ${i.severity} ${i.type}): ${i.message}\nLocation: ${filePath(i)}${i.line !== undefined ? ` line ${i.line}` : ""}`;
+}
+
+async function agentText(
+  cfg: CrewConfig,
+  name: string,
+  instructions: string,
+  input: string,
+): Promise<string> {
+  const out = await runAgent(
+    { name, instructions, model: cfg.modelId },
+    input,
+    { providers: [cfg.provider] },
+  );
+  return String(out.content ?? "").trim();
+}
+
+export async function runCrew(
+  cfg: CrewConfig,
+): Promise<{ reportPath: string; fixed: number; needsHuman: number; failed: number; skipped: number }> {
+  mkdirSync(cfg.stateDir, { recursive: true });
+  const journalPath = join(cfg.stateDir, "journal.jsonl");
+  const runLogPath = join(cfg.stateDir, "run-log.jsonl");
+  const common = { epochId: cfg.epochId, journalPath, runLogPath };
+
+  // Phase A: plan.
+  const planSteps: NightStep[] = [
+    {
+      id: "scout",
+      kind: "activity",
+      run: async () => ({ issues: json(await searchIssues(cfg.sonar)) }),
+    },
+    {
+      id: "triage",
+      kind: "compute",
+      run: async (prior) => {
+        const issues = (prior.scout as { issues: SonarIssue[] }).issues;
+        return json(triage(issues, { maxPrs: cfg.maxPrs }));
+      },
+    },
+  ];
+  const plan = await runNight({ ...common, taskId: "nightshift-plan", steps: planSteps });
+  const triaged = plan.results.triage as Triaged;
+
+  // Phase B: work.
+  const fixStep = (issue: SonarIssue): NightStep => ({
+    id: `fix:${issue.key}`,
+    kind: "activity",
+    run: async (): Promise<FixResult> => {
+      const branch = branchFor(issue);
+      const worktree = await createWorktree(cfg.repoDir, branch, {
+        worktreesDir: cfg.worktreesDir,
+      });
+      let spec: string;
+      try {
+        spec = await agentText(
+          cfg,
+          "spec-writer",
+          "Turn a SonarQube issue into a precise, minimal fix task for a coding agent. Fix only this issue, touch only the reported file plus its tests, run the tests, do not commit or push.",
+          templateSpec(issue),
+        );
+        if (!spec) throw new Error("empty spec from agent");
+      } catch (e) {
+        appendRunLog(runLogPath, { event: "agent.fallback", agent: "spec-writer", error: errMsg(e) });
+        spec = templateSpec(issue);
+      }
+      spec += `\n\nFile: ${filePath(issue)}\n\nRules:\n${RULES.map((r) => `- ${r}`).join("\n")}\n`;
+      const specDir = join(cfg.stateDir, "specs");
+      mkdirSync(specDir, { recursive: true });
+      const specPath = join(specDir, `${issue.key.replace(/[^A-Za-z0-9._-]/g, "_")}.md`);
+      writeFileSync(specPath, spec);
+
+      const args = { worktree, specPath, bin: cfg.tirionBin };
+      let r = await runTirionHeadless(args);
+      if (r.retryable) r = await runTirionHeadless(args);
+      if (!r.ok) {
+        return { ok: false, branch, reason: `tirion failed (exit ${r.exitCode}): ${r.stderrTail.slice(-300)}` };
+      }
+      const files = await changedFiles(worktree);
+      if (files.length === 0) return { ok: false, branch, reason: "tirion changed no files" };
+      const stray = files.filter((f) => f !== filePath(issue) && !TEST_FILE.test(f));
+      if (stray.length > 0) {
+        return { ok: false, branch, reason: `tirion changed unexpected files: ${stray.join(", ")}` };
+      }
+      return { ok: true, branch };
+    },
+  });
+
+  const verifyStep = (issue: SonarIssue): NightStep => ({
+    id: `verify:${issue.key}`,
+    kind: "activity",
+    run: async (prior): Promise<VerifyResult> => {
+      const fix = prior[`fix:${issue.key}`] as FixResult;
+      if (!fix.ok) return { status: "failed", reason: fix.reason ?? "fix failed" };
+      const worktree = join(
+        cfg.worktreesDir ?? join(cfg.repoDir, "..", ".nightshift-worktrees"),
+        fix.branch.replace(/\//g, "__"),
+      );
+      const tests = await runTests(worktree, cfg.testCmd);
+      if (!tests.ok) {
+        return { status: "failed", reason: `tests failed (exit ${tests.exitCode}): ${tests.outputTail.slice(-300)}` };
+      }
+      await pushBranch(worktree, fix.branch);
+      const link = `${cfg.sonar.host.replace(/\/+$/, "")}/project/issues?id=${encodeURIComponent(cfg.sonar.projectKey)}&issues=${issue.key}&open=${issue.key}`;
+      const pr = await openPr(worktree, {
+        branch: fix.branch,
+        title: `fix(sonar): ${issue.rule} in ${filePath(issue)}`,
+        body: `Fixes SonarQube issue ${issue.key}: ${issue.message}\n\n${link}\n\nBuilt by Tirion, orchestrated by Omega`,
+        gh: cfg.gh,
+      });
+      const gate = await waitForGate(() => getQualityGate(cfg.sonar, { pullRequest: pr.number }), {
+        timeoutMs: cfg.gateTimeoutMs,
+        intervalMs: cfg.gateIntervalMs,
+        sleep: cfg.sleep,
+      });
+      if (gate === "OK") return { status: "fixed", prUrl: pr.url, gate };
+      await closePr(
+        worktree,
+        pr.number,
+        `Closed by Night Shift Crew: SonarQube quality gate result was ${gate}. Needs human review.`,
+        cfg.gh,
+      );
+      return { status: "needs_human", prUrl: pr.url, gate, reason: `quality gate ${gate}` };
+    },
+  });
+
+  const reportStep: NightStep = {
+    id: "report",
+    kind: "activity",
+    run: async (prior) => {
+      const fixed: { issue: SonarIssue; prUrl: string; gate: string }[] = [];
+      const needsHuman: { issue: SonarIssue; reason: string; prUrl?: string }[] = [];
+      const failed: { issue: SonarIssue; error: string }[] = [];
+      for (const issue of triaged.selected) {
+        const v = prior[`verify:${issue.key}`] as VerifyResult;
+        if (v.status === "fixed") fixed.push({ issue, prUrl: v.prUrl ?? "", gate: v.gate ?? "OK" });
+        else if (v.status === "needs_human") {
+          needsHuman.push({ issue, reason: v.reason ?? "needs human", ...(v.prUrl ? { prUrl: v.prUrl } : {}) });
+        } else failed.push({ issue, error: v.reason ?? "failed" });
+      }
+      const logLines = existsSync(runLogPath)
+        ? readFileSync(runLogPath, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
+        : [];
+      const resumes = logLines.filter((e) => e.event === "run.resume" && e.taskId === "nightshift-work").length;
+      const startedAt = String(logLines[0]?.ts ?? new Date().toISOString());
+      let md = renderMorningReport({
+        date: cfg.epochId,
+        startedAt,
+        endedAt: new Date().toISOString(),
+        target: cfg.sonar.projectKey,
+        fixed,
+        needsHuman,
+        skipped: triaged.skipped,
+        failed,
+        resumes,
+      });
+      try {
+        const summary = await agentText(
+          cfg,
+          "reporter",
+          "Write a plain two-sentence summary of a nightly code-fix run for a developer reading it in the morning.",
+          `Fixes: ${fixed.length}. Need human: ${needsHuman.length}. Failed: ${failed.length}. Skipped: ${triaged.skipped.length}.`,
+        );
+        if (summary) md = `${summary}\n\n${md}`;
+      } catch (e) {
+        appendRunLog(runLogPath, { event: "agent.fallback", agent: "reporter", error: errMsg(e) });
+      }
+      const reportPath = join(cfg.stateDir, `morning-report-${cfg.epochId}.md`);
+      writeFileSync(reportPath, md);
+      return {
+        reportPath,
+        fixed: fixed.length,
+        needsHuman: needsHuman.length,
+        failed: failed.length,
+        skipped: triaged.skipped.length,
+      };
+    },
+  };
+
+  const workSteps: NightStep[] = [
+    ...triaged.selected.flatMap((i) => [fixStep(i), verifyStep(i)]),
+    reportStep,
+  ];
+  const work = await runNight({ ...common, taskId: "nightshift-work", steps: workSteps });
+  return work.results.report as {
+    reportPath: string;
+    fixed: number;
+    needsHuman: number;
+    failed: number;
+    skipped: number;
+  };
+}

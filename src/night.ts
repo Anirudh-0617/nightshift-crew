@@ -20,7 +20,12 @@ export async function runNight(opts: {
   runLogPath: string;
   steps: NightStep[];
   claimLeaseMs?: number;
-}): Promise<{ status: string; ranStepIds: string[]; replayedStepIds: string[] }> {
+}): Promise<{
+  status: string;
+  ranStepIds: string[];
+  replayedStepIds: string[];
+  results: Record<string, unknown>;
+}> {
   const { taskId, epochId, runLogPath } = opts;
   const journal = new FileOmegaDurableTaskJournalStore(opts.journalPath);
   const leaseMs = opts.claimLeaseMs ?? DEFAULT_CLAIM_LEASE_MS;
@@ -117,5 +122,7 @@ export async function runNight(opts: {
     const detail = (failed?.metadata as { error?: string } | undefined)?.error ?? receipt.summary;
     throw new Error(`Night failed at step ${failed?.stepId ?? "?"}: ${detail}`);
   }
-  return { status: receipt.status, ranStepIds, replayedStepIds };
+  const results: Record<string, unknown> = {};
+  for (const s of receipt.steps) results[s.stepId] = s.result;
+  return { status: receipt.status, ranStepIds, replayedStepIds, results };
 }

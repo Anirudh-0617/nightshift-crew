@@ -1,0 +1,98 @@
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { echoModel } from "@future-agi/omega-core";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { runCrew, type CrewConfig } from "../src/crew.js";
+
+const fx = (n: string) => join(process.cwd(), "test", "fixtures", n);
+let base: string;
+let cfg: CrewConfig;
+
+const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" });
+
+const rawIssue = (key: string, file: string) => ({
+  key,
+  rule: "js:S1",
+  severity: "MAJOR",
+  type: "CODE_SMELL",
+  component: `proj:${file}`,
+  line: 1,
+  message: `problem in ${file}`,
+});
+
+const fakeFetch = (async (input: unknown) => {
+  const url = new URL(String(input));
+  let body: unknown;
+  if (url.pathname === "/api/issues/search") {
+    body = { issues: [rawIssue("AX1", "src/a.js"), rawIssue("AX2", "src/b.js")], paging: { total: 2 } };
+  } else {
+    const pr = url.searchParams.get("pullRequest");
+    body = { projectStatus: { status: pr === "1" ? "OK" : "ERROR" } };
+  }
+  return new Response(JSON.stringify(body), { status: 200 });
+}) as unknown as typeof fetch;
+
+beforeEach(() => {
+  base = mkdtempSync(join(tmpdir(), "crew-"));
+  const origin = join(base, "origin.git");
+  const repo = join(base, "repo");
+  mkdirSync(repo);
+  git(base, "init", "-q", "--bare", "-b", "main", origin);
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "config", "user.email", "t@t.t");
+  git(repo, "config", "user.name", "t");
+  git(repo, "config", "commit.gpgsign", "false");
+  mkdirSync(join(repo, "src"));
+  writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node -e 0" } }));
+  writeFileSync(join(repo, "src", "a.js"), "a\n");
+  writeFileSync(join(repo, "src", "b.js"), "b\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", "init");
+  git(repo, "remote", "add", "origin", origin);
+  chmodSync(fx("fake-tirion-edit.mjs"), 0o755);
+  chmodSync(fx("fake-gh.mjs"), 0o755);
+  process.env.FAKE_GH_STATE = join(base, "gh.json");
+  process.env.FAKE_TIRION_LOG = join(base, "tirion.log");
+  cfg = {
+    sonar: { host: "https://sonar.test", token: "t", organization: "o", projectKey: "proj", fetch: fakeFetch },
+    repoDir: repo,
+    epochId: "2026-12-17",
+    stateDir: join(base, "state"),
+    provider: echoModel("echo"),
+    modelId: "echo",
+    tirionBin: fx("fake-tirion-edit.mjs"),
+    gh: fx("fake-gh.mjs"),
+    gateIntervalMs: 1,
+    gateTimeoutMs: 10,
+    sleep: async () => {},
+  };
+});
+afterEach(() => {
+  delete process.env.FAKE_GH_STATE;
+  delete process.env.FAKE_TIRION_LOG;
+  rmSync(base, { recursive: true, force: true });
+});
+
+test("end to end: one fix ready, one needs human; rerun does not redo work", async () => {
+  const r = await runCrew(cfg);
+  expect(r).toMatchObject({ fixed: 1, needsHuman: 1, failed: 0, skipped: 0 });
+  expect(existsSync(r.reportPath)).toBe(true);
+  const md = readFileSync(r.reportPath, "utf8");
+  expect(md).toContain("1 fixes ready to merge, 1 need you");
+  expect(md).toContain("https://example.test/pr/1");
+
+  const tirionRuns = () => readFileSync(process.env.FAKE_TIRION_LOG!, "utf8").split("\n").filter(Boolean).length;
+  const creates = () =>
+    (JSON.parse(readFileSync(process.env.FAKE_GH_STATE!, "utf8")).calls as string[][]).filter(
+      (c) => c[1] === "create",
+    ).length;
+  expect(tirionRuns()).toBe(2);
+  expect(creates()).toBe(2);
+
+  const r2 = await runCrew(cfg);
+  expect(r2).toMatchObject({ fixed: 1, needsHuman: 1 });
+  expect(tirionRuns()).toBe(2);
+  expect(creates()).toBe(2);
+}, 60_000);
