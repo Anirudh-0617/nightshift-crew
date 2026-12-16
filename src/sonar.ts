@@ -16,16 +16,6 @@ export type SonarIssue = {
   message: string;
 };
 
-type RawIssue = {
-  key: string;
-  rule: string;
-  severity: string;
-  type: string;
-  component: string;
-  line?: number;
-  message: string;
-};
-
 async function get(
   cfg: SonarConfig,
   path: string,
@@ -45,7 +35,8 @@ async function get(
     } catch {
       body = "";
     }
-    body = body.split(cfg.token).join("***").slice(0, 200);
+    if (cfg.token) body = body.split(cfg.token).join("***");
+    body = body.slice(0, 200);
     throw new Error(`SonarQube request failed: HTTP ${res.status} ${path}: ${body}`);
   }
   return res.json();
@@ -66,7 +57,7 @@ export async function searchIssues(
       resolved: "false",
       ps: String(pageSize),
       p: String(page),
-    })) as { issues?: RawIssue[]; paging?: { total?: number } };
+    })) as { issues?: SonarIssue[]; paging?: { total?: number } };
     const issues = data.issues ?? [];
     for (const i of issues) {
       if (out.length >= maxIssues) break;
@@ -96,7 +87,11 @@ export async function getQualityGate(
   if (target.pullRequest !== undefined) params.pullRequest = String(target.pullRequest);
   else if (target.branch !== undefined) params.branch = target.branch;
   const data = (await get(cfg, "/api/qualitygates/project_status", params)) as {
-    projectStatus: { status: "OK" | "ERROR" | "NONE" | "WARN" };
+    projectStatus?: { status?: "OK" | "ERROR" | "NONE" | "WARN" };
   };
-  return data.projectStatus.status;
+  const status = data?.projectStatus?.status;
+  if (!status) {
+    throw new Error("SonarQube response missing projectStatus.status: /api/qualitygates/project_status");
+  }
+  return status;
 }

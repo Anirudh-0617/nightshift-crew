@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 

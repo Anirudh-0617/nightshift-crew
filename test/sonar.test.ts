@@ -108,4 +108,11 @@ describe("getQualityGate", () => {
     expect(calls[0].url.searchParams.get("pullRequest")).toBe("42");
     expect(calls[0].url.searchParams.has("branch")).toBe(false);
   });
+
+  test("throws a clear error when projectStatus.status is missing", async () => {
+    const { f } = fakeFetch(() => ({ body: {} }));
+    await expect(getQualityGate(base(f), { pullRequest: 1 })).rejects.toThrow(
+      "/api/qualitygates/project_status",
+    );
+  });
 });

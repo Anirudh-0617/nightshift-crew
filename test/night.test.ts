@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -99,5 +98,35 @@ describe("pull the plug", () => {
     const ev = events(runLog);
     expect(ev.some((e) => e.event === "run.resume")).toBe(true);
     expect(ev.filter((e) => e.event === "step.finish" && e.stepId === "s2" && e.status === "succeeded")).toHaveLength(1);
+  }, 60_000);
+
+  test("immediate restart waits for the lease, then resumes", async () => {
+    const fixture = join(process.cwd(), "test", "fixtures", "night-child.mjs");
+    const journal = join(dir, "j.jsonl");
+    const runLog = join(dir, "run.jsonl");
+    const counter = join(dir, "counter.txt");
+    const args = (wait: string) => [fixture, journal, runLog, counter, "4000", wait];
+
+    const child = spawn(process.execPath, args("5000"), { stdio: "ignore" });
+    const deadline = Date.now() + 20_000;
+    while (!lines(counter).includes("s2")) {
+      if (Date.now() > deadline) throw new Error("step 2 never started");
+      await sleep(10);
+    }
+    child.kill("SIGKILL");
+    await new Promise((r) => child.once("exit", r));
+
+    const out = execFileSync(process.execPath, args("0"), { encoding: "utf8" });
+    expect(JSON.parse(out.trim().split("\n").pop()!)).toMatchObject({
+      status: "succeeded",
+      ranStepIds: ["s2", "s3"],
+      replayedStepIds: ["s1"],
+    });
+    expect(lines(counter).filter((m) => m === "s1")).toHaveLength(1);
+    const ev = events(runLog);
+    expect(ev.some((e) => e.event === "run.resume")).toBe(true);
+    const w = ev.find((e) => e.event === "run.waiting_for_lease");
+    expect(w).toMatchObject({ stepId: "s2" });
+    expect(w!.waitMs as number).toBeGreaterThan(0);
   }, 60_000);
 });

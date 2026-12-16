@@ -5,6 +5,8 @@ import {
 } from "@future-agi/omega-core";
 import { appendRunLog } from "./runlog.js";
 
+export const DEFAULT_CLAIM_LEASE_MS = 60_000;
+
 export type NightStep = {
   id: string;
   kind: "compute" | "activity";
@@ -21,16 +23,32 @@ export async function runNight(opts: {
 }): Promise<{ status: string; ranStepIds: string[]; replayedStepIds: string[] }> {
   const { taskId, epochId, runLogPath } = opts;
   const journal = new FileOmegaDurableTaskJournalStore(opts.journalPath);
-  const leaseMs = opts.claimLeaseMs;
+  const leaseMs = opts.claimLeaseMs ?? DEFAULT_CLAIM_LEASE_MS;
 
   const plan = await planOmegaDurableTaskRecovery({
     taskId,
     epochId,
     journal,
     expectedStepIds: opts.steps.map((s) => s.id),
-    ...(leaseMs !== undefined ? { staleAfterMs: leaseMs } : {}),
+    staleAfterMs: leaseMs,
   });
-  const takeOverStepIds = [...plan.staleStartedStepIds];
+  // A step left "started" by a killed process holds a claim {at, leaseMs} in its journal record metadata.
+  // Expiry = claim.at + claim.leaseMs. Wait for the latest expiry (capped), then take those steps over.
+  const ours = new Set(opts.steps.map((s) => s.id));
+  const started = (await journal.list({ taskId, epochId, status: "started" })).filter((r) =>
+    ours.has(r.stepId),
+  );
+  const takeOverStepIds = started.map((r) => r.stepId);
+  for (const r of started) {
+    const claim = (r.metadata as { claim?: { at?: unknown; leaseMs?: unknown } } | undefined)?.claim;
+    if (typeof claim?.at !== "string" || typeof claim.leaseMs !== "number") continue;
+    const expiresAt = Date.parse(claim.at) + claim.leaseMs;
+    const waitMs = Math.min(expiresAt - Date.now(), claim.leaseMs + 5000);
+    if (waitMs > 0) {
+      appendRunLog(runLogPath, { event: "run.waiting_for_lease", stepId: r.stepId, waitMs });
+      await new Promise((res) => setTimeout(res, waitMs));
+    }
+  }
   const resuming = plan.counts.totalRecords > 0;
   appendRunLog(runLogPath, {
     event: resuming ? "run.resume" : "run.start",
@@ -80,7 +98,7 @@ export async function runNight(opts: {
     epochId,
     journal,
     steps,
-    ...(leaseMs !== undefined ? { claimLeaseMs: leaseMs } : {}),
+    claimLeaseMs: leaseMs,
     takeOverStepIds,
   });
 
