@@ -23,6 +23,6 @@ jobs:
         run: |
           git config --global user.name "nightshift-ci"
           git config --global user.email "nightshift-ci@users.noreply.github.com"
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run build
       - run: npm test

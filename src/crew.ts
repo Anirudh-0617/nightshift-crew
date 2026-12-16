@@ -5,7 +5,7 @@ import { changedFiles, createWorktree, runTirionHeadless } from "./fixer.js";
 import { runNight, type NightStep } from "./night.js";
 import { renderMorningReport } from "./report.js";
 import { appendRunLog } from "./runlog.js";
-import { getQualityGate, searchIssues, type SonarConfig, type SonarIssue } from "./sonar.js";
+import { getQualityGate, searchIssues, trimTrailingSlashes, type SonarConfig, type SonarIssue } from "./sonar.js";
 import { triage } from "./triage.js";
 import { closePr, openPr, pushBranch, runTests, waitForGate } from "./verifier.js";
 
@@ -35,7 +35,7 @@ type VerifyResult = {
 };
 type Triaged = { selected: SonarIssue[]; skipped: { issue: SonarIssue; reason: string }[] };
 
-const TEST_FILE = /(^|\/)(test|tests|__tests__)\/|\.(test|spec)\.[a-z]+$/;
+const TEST_FILE = /(?:(?:^|\/)(?:test|tests|__tests__)\/)|(?:\.(?:test|spec)\.[a-z]+$)/;
 
 const json = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -171,7 +171,7 @@ export async function runCrew(
         return { status: "failed", reason: `tests failed (exit ${tests.exitCode}): ${tests.outputTail.slice(-300)}` };
       }
       await retrying(cfg, 1, 30_000, () => pushBranch(worktree, fix.branch));
-      const link = `${cfg.sonar.host.replace(/\/+$/, "")}/project/issues?id=${encodeURIComponent(cfg.sonar.projectKey)}&issues=${issue.key}&open=${issue.key}`;
+      const link = `${trimTrailingSlashes(cfg.sonar.host)}/project/issues?id=${encodeURIComponent(cfg.sonar.projectKey)}&issues=${issue.key}&open=${issue.key}`;
       const pr = await retrying(cfg, 1, 30_000, () =>
         openPr(worktree, {
           branch: fix.branch,

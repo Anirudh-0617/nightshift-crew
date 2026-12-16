@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { getQualityGate, searchIssues, type SonarConfig } from "../src/sonar.js";
+import { getQualityGate, searchIssues, trimTrailingSlashes, type SonarConfig } from "../src/sonar.js";
 
 type Call = { url: URL; headers: Record<string, string> };
 
@@ -96,6 +96,13 @@ describe("searchIssues", () => {
     expect(msg).toContain("/api/issues/search");
     expect(msg).not.toContain(TOKEN);
   });
+});
+
+test("trimTrailingSlashes", () => {
+  expect(trimTrailingSlashes("https://a.b///")).toBe("https://a.b");
+  expect(trimTrailingSlashes("https://a.b")).toBe("https://a.b");
+  expect(trimTrailingSlashes("///")).toBe("");
+  expect(trimTrailingSlashes("")).toBe("");
 });
 
 describe("getQualityGate", () => {

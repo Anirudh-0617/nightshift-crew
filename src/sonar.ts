@@ -16,13 +16,19 @@ export type SonarIssue = {
   message: string;
 };
 
+export function trimTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === "/") end--;
+  return s.slice(0, end);
+}
+
 async function get(
   cfg: SonarConfig,
   path: string,
   params: Record<string, string>,
 ): Promise<unknown> {
   const f = cfg.fetch ?? fetch;
-  const host = cfg.host.replace(/\/+$/, "");
+  const host = trimTrailingSlashes(cfg.host);
   const url = `${host}${path}?${new URLSearchParams(params).toString()}`;
   const res = await f(url, {
     method: "GET",
