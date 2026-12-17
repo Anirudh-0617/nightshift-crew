@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { runAgent, type ModelProvider } from "@future-agi/omega-core";
 import { changedFiles, createWorktree, runTirionHeadless } from "./fixer.js";
 import { runNight, type NightStep } from "./night.js";
-import { renderMorningReport } from "./report.js";
+import { buildFacts, factsSummary, renderMorningReport, SUMMARY_INSTRUCTIONS, validateSummary } from "./report.js";
 import { appendRunLog } from "./runlog.js";
 import { getQualityGate, searchIssues, trimTrailingSlashes, type SonarConfig, type SonarIssue } from "./sonar.js";
 import { triage } from "./triage.js";
@@ -283,14 +283,18 @@ export async function runCrew(
         failed,
         resumes,
       });
+      const endedAt = new Date().toISOString();
+      const sf = { fixed, needsHuman, failed, skipped: triaged.skipped.map((x) => ({ reason: x.reason })), startedAt, endedAt };
+      const facts = buildFacts(sf);
       try {
-        const summary = await agentText(
-          cfg,
-          "reporter",
-          "Write a plain two-sentence summary of a nightly code-fix run for a developer reading it in the morning.",
-          `Fixes: ${fixed.length}. Need human: ${needsHuman.length}. Failed: ${failed.length}. Skipped: ${triaged.skipped.length}.`,
-        );
-        if (summary) md = `${summary}\n\n${md}`;
+        const summary = await agentText(cfg, "reporter", SUMMARY_INSTRUCTIONS, facts);
+        if (summary) {
+          if (validateSummary(summary, facts)) md = `${summary}\n\n${md}`;
+          else {
+            appendRunLog(runLogPath, { event: "agent.fallback", agent: "reporter", reason: "summary failed validation" });
+            md = `${factsSummary(sf)}\n\n${md}`;
+          }
+        }
       } catch (e) {
         appendRunLog(runLogPath, { event: "agent.fallback", agent: "reporter", error: errMsg(e) });
       }

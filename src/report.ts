@@ -71,3 +71,52 @@ export function renderMorningReport(input: Input): string {
   out.push(`Night stats: ${stats.join(", ")}`, "");
   return out.join("\n");
 }
+
+export type SummaryFacts = {
+  fixed: { prUrl: string }[];
+  needsHuman: { prUrl?: string }[];
+  failed: unknown[];
+  skipped: { reason: string }[];
+  startedAt: string;
+  endedAt: string;
+};
+
+function prNumbers(list: { prUrl?: string }[]): string[] {
+  return list.flatMap((x) => {
+    const m = /\/pull\/(\d+)|\/pr\/(\d+)/.exec(x.prUrl ?? "");
+    const n = m?.[1] ?? m?.[2];
+    return n ? [n] : [];
+  });
+}
+
+/** Compact, exact facts the reporter agent may rely on. */
+export function buildFacts(f: SummaryFacts): string {
+  const reasons = new Map<string, number>();
+  for (const s of f.skipped) reasons.set(s.reason, (reasons.get(s.reason) ?? 0) + 1);
+  const lines = [
+    `Fixed (ready to merge): ${f.fixed.length}`,
+    `Needs human: ${f.needsHuman.length}`,
+    `Failed: ${f.failed.length}`,
+    `Skipped: ${f.skipped.length}`,
+    ...[...reasons].map(([r, n]) => `Skipped reason "${r}": ${n}`),
+    `Fixed PR numbers: ${prNumbers(f.fixed).join(", ") || "none"}`,
+    `Needs-human PR numbers: ${prNumbers(f.needsHuman).join(", ") || "none"}`,
+    `Duration: ${duration(f.startedAt, f.endedAt)}`,
+  ];
+  return lines.join("\n");
+}
+
+export const SUMMARY_INSTRUCTIONS =
+  "Write at most 2 sentences using only these facts. Do not guess reasons or add information that is not in the facts.";
+
+/** Deterministic fallback sentence built only from the facts. */
+export function factsSummary(f: SummaryFacts): string {
+  return `${f.fixed.length} fixes are ready to merge, ${f.needsHuman.length} need a human, ${f.failed.length} failed and ${f.skipped.length} were skipped.`;
+}
+
+/** True when the summary is short and every number in it appears in the facts. */
+export function validateSummary(summary: string, facts: string): boolean {
+  if (summary.length === 0 || summary.length > 400) return false;
+  const known = new Set(facts.match(/\d+/g) ?? []);
+  return (summary.match(/\d+/g) ?? []).every((n) => known.has(n));
+}
