@@ -17,7 +17,7 @@ export function buildProvider(spec: string): { provider: ModelProvider; modelId:
   if (spec.startsWith("ollama:")) {
     const name = spec.slice("ollama:".length);
     if (!name) throw new Error(`Invalid model spec "${spec}": missing model name`);
-    const provider = createOllamaChatProvider({ model: name });
+    const provider = createOllamaChatProvider({ model: name, think: false });
     return { provider, modelId: provider.id };
   }
   const provider = createProviderFromModel(spec);

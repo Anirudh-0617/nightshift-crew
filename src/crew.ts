@@ -68,6 +68,24 @@ async function agentText(
   return String(out.content ?? "").trim();
 }
 
+export async function writeSpecWithAgent(
+  issue: SonarIssue,
+  provider: ModelProvider,
+  modelId: string,
+): Promise<string> {
+  const out = await runAgent(
+    {
+      name: "spec-writer",
+      instructions:
+        "Turn a SonarQube issue into a precise, minimal fix task for a coding agent. Fix only this issue, touch only the reported file plus its tests, run the tests, do not commit or push.",
+      model: modelId,
+    },
+    templateSpec(issue),
+    { providers: [provider] },
+  );
+  return String(out.content ?? "").trim();
+}
+
 async function retrying<T>(
   cfg: CrewConfig,
   retries: number,
@@ -125,12 +143,7 @@ export async function runCrew(
       });
       let spec: string;
       try {
-        spec = await agentText(
-          cfg,
-          "spec-writer",
-          "Turn a SonarQube issue into a precise, minimal fix task for a coding agent. Fix only this issue, touch only the reported file plus its tests, run the tests, do not commit or push.",
-          templateSpec(issue),
-        );
+        spec = await writeSpecWithAgent(issue, cfg.provider, cfg.modelId);
         if (!spec) throw new Error("empty spec from agent");
       } catch (e) {
         appendRunLog(runLogPath, { event: "agent.fallback", agent: "spec-writer", error: errMsg(e) });
