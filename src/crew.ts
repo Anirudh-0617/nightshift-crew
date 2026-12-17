@@ -7,7 +7,7 @@ import { buildFacts, factsSummary, renderMorningReport, SUMMARY_INSTRUCTIONS, va
 import { appendRunLog } from "./runlog.js";
 import { getQualityGate, searchIssues, trimTrailingSlashes, type SonarConfig, type SonarIssue } from "./sonar.js";
 import { triage } from "./triage.js";
-import { assertOriginMatches, assertRepo, closePr, detectBaseBranch, openPr, pushBranch, runTests, waitForGate } from "./verifier.js";
+import { assertOriginMatches, assertRepo, closePr, detectBaseBranch, openNightshiftBranches, openPr, pushBranch, runTests, waitForGate } from "./verifier.js";
 
 export type CrewConfig = {
   sonar: SonarConfig;
@@ -143,6 +143,12 @@ export async function runCrew(
       kind: "activity",
       run: async () => ({
         issues: json(await retrying(cfg, 3, 60_000, () => searchIssues(cfg.sonar))),
+        // Looked up here (activity) so triage stays deterministic on replay.
+        openBranches: [
+          ...(await retrying(cfg, 3, 60_000, () =>
+            openNightshiftBranches(cfg.repoDir, cfg.githubRepo, cfg.gh),
+          )),
+        ].sort(),
       }),
     },
     {
@@ -150,8 +156,22 @@ export async function runCrew(
       kind: "compute",
       run: async (prior) => {
         const exclude = new Set(cfg.excludeIssueKeys ?? []);
-        const issues = (prior.scout as { issues: SonarIssue[] }).issues.filter((i) => !exclude.has(i.key));
-        return json(triage(issues, { maxPrs: cfg.maxPrs }));
+        const scout = prior.scout as { issues: SonarIssue[]; openBranches?: string[] };
+        const open = new Set(scout.openBranches ?? []);
+        const hasPr: SonarIssue[] = [];
+        const issues = scout.issues.filter((i) => {
+          if (exclude.has(i.key)) return false;
+          if (open.has(branchFor(i))) {
+            hasPr.push(i);
+            return false;
+          }
+          return true;
+        });
+        const t = triage(issues, { maxPrs: cfg.maxPrs });
+        return json({
+          selected: t.selected,
+          skipped: [...t.skipped, ...hasPr.map((issue) => ({ issue, reason: "open PR already exists" }))],
+        });
       },
     },
   ];

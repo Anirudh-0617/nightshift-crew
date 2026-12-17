@@ -97,6 +97,23 @@ async function findPr(
   return list[0] ? { number: list[0].number, url: list[0].url } : undefined;
 }
 
+export async function openNightshiftBranches(
+  worktreeOrRepoDir: string,
+  repo: string,
+  gh = "gh",
+): Promise<Set<string>> {
+  assertRepo(repo);
+  const out = await mustRun(
+    gh,
+    ["pr", "list", "--repo", repo, "--state", "open", "--search", "head:nightshift/", "--json", "headRefName", "--limit", "200"],
+    worktreeOrRepoDir,
+  );
+  const list = JSON.parse(out || "[]") as { headRefName?: string }[];
+  return new Set(
+    list.map((p) => p.headRefName ?? "").filter((n) => n.startsWith("nightshift/")),
+  );
+}
+
 export async function openPr(
   worktree: string,
   opts: { repo: string; branch: string; title: string; body: string; base?: string; gh?: string },

@@ -76,6 +76,7 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.FAKE_GH_STATE;
   delete process.env.FAKE_GH_FAIL_CREATE;
+  delete process.env.FAKE_GH_OPEN_BRANCHES;
   delete process.env.FAKE_TIRION_LOG;
   rmSync(base, { recursive: true, force: true });
 });
@@ -125,6 +126,22 @@ test("every gh call is pinned to the configured repo and base", async () => {
   expect(calls.length).toBeGreaterThan(0);
   for (const c of calls) expect(c[c.indexOf("--repo") + 1]).toBe("me/fork");
   for (const c of calls.filter((x) => x[1] === "create")) expect(c[c.indexOf("--base") + 1]).toBe("master");
+}, 60_000);
+
+test("issue with an open nightshift PR is skipped; others unaffected; rerun replays", async () => {
+  process.env.FAKE_GH_OPEN_BRANCHES = "nightshift/ax1";
+  const r = await runCrew(cfg);
+  expect(r).toMatchObject({ skipped: 1 });
+  expect(r.fixed + r.needsHuman + r.failed).toBe(1);
+  const md = readFileSync(r.reportPath, "utf8");
+  expect(md).toContain("open PR already exists");
+  const tirionRuns = () => readFileSync(process.env.FAKE_TIRION_LOG!, "utf8").split("\n").filter(Boolean).length;
+  expect(tirionRuns()).toBe(1);
+  // Replay: the stored scout result keeps triage identical even if gh now reports differently.
+  process.env.FAKE_GH_OPEN_BRANCHES = "";
+  const r2 = await runCrew(cfg);
+  expect(r2).toMatchObject({ skipped: 1 });
+  expect(tirionRuns()).toBe(1);
 }, 60_000);
 
 test("origin mismatch throws and does nothing", async () => {
