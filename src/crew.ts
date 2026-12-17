@@ -176,7 +176,7 @@ export async function runCrew(
         appendRunLog(runLogPath, { event: "agent.fallback", agent: "spec-writer", error: errMsg(e) });
         spec = templateSpec(issue);
       }
-      spec += `\n\nFile: ${filePath(issue)}\n\nRules:\n${RULES.map((r) => `- ${r}`).join("\n")}\n`;
+      spec += `\n\nFile: ${filePath(issue)}\n\nRules:\n${RULES.map((r) => `- ${r}`).join("\n")}\n- Before editing, use the sonarqube_ci tool search_sonar_issues_in_projects to read issue ${issue.key} in project ${cfg.sonar.projectKey} and confirm the rule and line. If that tool is unavailable, continue with the details above.\n`;
       const specDir = join(cfg.stateDir, "specs");
       mkdirSync(specDir, { recursive: true });
       const specPath = join(specDir, `${issue.key.replace(/[^A-Za-z0-9._-]/g, "_")}.md`);

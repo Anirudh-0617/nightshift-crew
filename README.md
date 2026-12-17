@@ -6,6 +6,8 @@ A small team of AI agents, built on Omega (Future AGI), that works through a rep
 
 Overnight, Omega agents pull open SonarQube Cloud issues, and Tirion fixes each one in its own git worktree. The SonarQube quality gate on the resulting pull request decides whether the fix counts. A Morning Report lists what is ready to merge, what needs a human, and what was skipped or failed.
 
+Vortex is a paid add-on and unavailable for the event (see https://github.com/tirioncode/tirion/discussions/4). The crew uses SonarQube Cloud's Web API for scouting and PR quality gates, and Tirion uses the hosted SonarQube MCP server to read each issue before fixing it.
+
 ## How it works
 
 1. Scout: fetch open issues from SonarQube Cloud (`src/sonar.ts`).

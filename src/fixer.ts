@@ -86,6 +86,7 @@ export async function runTirionHeadless(opts: {
   ];
   const { code, stdout, stderr } = await new Promise<{ code: number; stdout: string; stderr: string }>(
     (res, rej) => {
+      // No env option: the child inherits process.env (incl. SONARQUBE_TOKEN for the hosted MCP server); no --mcp-config, it bypasses allow rules.
       const child = spawn(opts.bin ?? "tirion", args, { stdio: ["ignore", "pipe", "pipe"] });
       let out = "";
       let err = "";

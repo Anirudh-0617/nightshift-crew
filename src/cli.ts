@@ -78,6 +78,8 @@ export async function main(argv: string[], env = process.env, cwd = process.cwd(
   try {
     const rest = argv.slice(1);
     const { file, token, epochId } = loadConfig(cwd, env, rest);
+    // Child Tirion runs inherit process.env; the hosted SonarQube MCP server reads SONARQUBE_TOKEN.
+    if (!process.env.SONARQUBE_TOKEN && env.SONAR_TOKEN) process.env.SONARQUBE_TOKEN = env.SONAR_TOKEN;
     const { provider, modelId } = buildProvider(file.model);
     const cfg: CrewConfig = {
       sonar: { ...file.sonar, token },
