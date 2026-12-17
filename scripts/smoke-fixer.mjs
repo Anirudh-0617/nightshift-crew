@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { changedFiles, createWorktree, runTirionHeadless } from "../dist/fixer.js";
 
-const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
+const GIT = "/usr/bin/git";
+const git = (cwd, ...args) => execFileSync(GIT, args, { cwd, encoding: "utf8" });
 
 const base = mkdtempSync(join(tmpdir(), "smoke-fixer-"));
 const repo = join(base, "repo");

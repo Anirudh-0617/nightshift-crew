@@ -148,7 +148,7 @@ export async function runCrew(
           ...(await retrying(cfg, 3, 60_000, () =>
             openNightshiftBranches(cfg.repoDir, cfg.githubRepo, cfg.gh),
           )),
-        ].sort(),
+        ].sort((a, b) => a.localeCompare(b)),
       }),
     },
     {
