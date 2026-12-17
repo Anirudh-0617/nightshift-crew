@@ -50,7 +50,9 @@ beforeEach(() => {
   writeFileSync(join(repo, "src", "b.js"), "b\n");
   git(repo, "add", ".");
   git(repo, "commit", "-q", "-m", "init");
-  git(repo, "remote", "add", "origin", origin);
+  // Origin looks like the fork on GitHub; insteadOf routes it to the local bare repo.
+  git(repo, "remote", "add", "origin", "https://github.com/me/fork.git");
+  git(repo, "config", `url.${origin}.insteadOf`, "https://github.com/me/fork.git");
   chmodSync(fx("fake-tirion-edit.mjs"), 0o755);
   chmodSync(fx("fake-gh.mjs"), 0o755);
   process.env.FAKE_GH_STATE = join(base, "gh.json");
@@ -58,6 +60,8 @@ beforeEach(() => {
   cfg = {
     sonar: { host: "https://sonar.test", token: "t", organization: "o", projectKey: "proj", fetch: fakeFetch },
     repoDir: repo,
+    githubRepo: "me/fork",
+    baseBranch: "main",
     epochId: "2026-12-17",
     stateDir: join(base, "state"),
     provider: echoModel("echo"),
@@ -114,3 +118,19 @@ test("pr create always failing: night continues, report lists Failed", async () 
   const log = readFileSync(join(cfg.stateDir, "run-log.jsonl"), "utf8");
   expect(log).toContain("step.error");
 }, 60_000);
+
+test("every gh call is pinned to the configured repo and base", async () => {
+  await runCrew({ ...cfg, baseBranch: "master" });
+  const calls = JSON.parse(readFileSync(process.env.FAKE_GH_STATE!, "utf8")).calls as string[][];
+  expect(calls.length).toBeGreaterThan(0);
+  for (const c of calls) expect(c[c.indexOf("--repo") + 1]).toBe("me/fork");
+  for (const c of calls.filter((x) => x[1] === "create")) expect(c[c.indexOf("--base") + 1]).toBe("master");
+}, 60_000);
+
+test("origin mismatch throws and does nothing", async () => {
+  await expect(runCrew({ ...cfg, githubRepo: "supermacro/neverthrow" })).rejects.toThrow(
+    "origin does not match githubRepo",
+  );
+  expect(existsSync(join(cfg.stateDir, "journal.jsonl"))).toBe(false);
+  expect(existsSync(process.env.FAKE_GH_STATE!)).toBe(false);
+});

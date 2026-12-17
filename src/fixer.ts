@@ -29,7 +29,7 @@ async function linkNodeModules(repoDir: string, worktree: string): Promise<void>
 export async function createWorktree(
   repoDir: string,
   branch: string,
-  opts: { baseRef?: string; worktreesDir?: string } = {},
+  opts: { baseRef?: string; baseBranch?: string; worktreesDir?: string } = {},
 ): Promise<string> {
   if (!branch.startsWith("nightshift/")) {
     throw new Error(`Refusing branch "${branch}": must start with "nightshift/"`);
@@ -41,7 +41,16 @@ export async function createWorktree(
   }
   await git(repoDir, ["worktree", "prune"]);
   await git(repoDir, ["branch", "-D", branch]).catch(() => undefined);
-  await git(repoDir, ["worktree", "add", "-b", branch, path, opts.baseRef ?? "HEAD"]);
+  let base = opts.baseRef ?? "HEAD";
+  if (!opts.baseRef && opts.baseBranch) {
+    const ref = `origin/${opts.baseBranch}`;
+    const ok = await git(repoDir, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).then(
+      () => true,
+      () => false,
+    );
+    if (ok) base = ref;
+  }
+  await git(repoDir, ["worktree", "add", "-b", branch, path, base]);
   await linkNodeModules(repoDir, path);
   return path;
 }

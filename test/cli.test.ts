@@ -7,6 +7,7 @@ import { buildProvider, loadConfig } from "../src/cli.js";
 let dir: string;
 const conf = {
   sonar: { host: "https://sonarcloud.io", organization: "o", projectKey: "p" },
+  githubRepo: "me/fork",
   repoDir: "r",
   stateDir: "s",
   model: "ollama:qwen3:8b",
@@ -51,4 +52,12 @@ test("ollama model spec builds an Ollama provider", () => {
 test("other specs go through createProviderFromModel", () => {
   const { provider, modelId } = buildProvider("openai:gpt-4o-mini");
   expect(modelId).toBe(provider.id);
+});
+
+test("missing or malformed githubRepo is a clear config error", () => {
+  const { githubRepo: _g, ...rest } = conf;
+  writeFileSync(join(dir, "nightshift.config.json"), JSON.stringify(rest));
+  expect(() => loadConfig(dir, { SONAR_TOKEN: "t" })).toThrow('missing "githubRepo"');
+  writeFileSync(join(dir, "nightshift.config.json"), JSON.stringify({ ...conf, githubRepo: "nope" }));
+  expect(() => loadConfig(dir, { SONAR_TOKEN: "t" })).toThrow("owner/name");
 });

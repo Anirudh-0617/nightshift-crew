@@ -56,14 +56,41 @@ export async function pushBranch(worktree: string, branch: string, remote = "ori
   await mustRun("git", ["push", remote, branch], worktree);
 }
 
+export function assertRepo(repo: string | undefined): string {
+  if (!repo || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+    throw new Error(`Invalid GitHub repo "${repo ?? ""}": expected "owner/name"`);
+  }
+  return repo;
+}
+
+/** Throws unless remote.origin.url points at github.com/<repo> (https or ssh, optional .git). */
+export async function assertOriginMatches(repoDir: string, repo: string): Promise<void> {
+  assertRepo(repo);
+  // Raw config value, so what is checked is what the user configured.
+  const r = await run("git", ["-C", repoDir, "config", "--get", "remote.origin.url"], repoDir);
+  const url = r.stdout.trim();
+  const esc = repo.replace(/[.]/g, "\\.");
+  const re = new RegExp(`^(https://([^@/]+@)?github\\.com/|git@github\\.com:|ssh://git@github\\.com/)${esc}(\\.git)?/?$`, "i");
+  if (r.code !== 0 || !re.test(url)) {
+    throw new Error(`origin does not match githubRepo (origin: ${url || "none"}, githubRepo: ${repo})`);
+  }
+}
+
+export async function detectBaseBranch(repoDir: string): Promise<string> {
+  const r = await run("git", ["-C", repoDir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], repoDir);
+  const name = r.stdout.trim().replace(/^origin\//, "");
+  return r.code === 0 && name ? name : "main";
+}
+
 async function findPr(
   worktree: string,
   branch: string,
   gh: string,
+  repo: string,
 ): Promise<{ number: number; url: string } | undefined> {
   const out = await mustRun(
     gh,
-    ["pr", "list", "--head", branch, "--state", "open", "--json", "number,url"],
+    ["pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "number,url"],
     worktree,
   );
   const list = JSON.parse(out || "[]") as { number: number; url: string }[];
@@ -72,26 +99,34 @@ async function findPr(
 
 export async function openPr(
   worktree: string,
-  opts: { branch: string; title: string; body: string; base?: string; gh?: string },
+  opts: { repo: string; branch: string; title: string; body: string; base?: string; gh?: string },
 ): Promise<{ number: number; url: string; reused: boolean }> {
   const gh = opts.gh ?? "gh";
-  const existing = await findPr(worktree, opts.branch, gh);
+  const repo = assertRepo(opts.repo);
+  const existing = await findPr(worktree, opts.branch, gh, repo);
   if (existing) return { ...existing, reused: true };
   await mustRun(
     gh,
     [
-      "pr", "create", "--head", opts.branch, "--base", opts.base ?? "main",
+      "pr", "create", "--repo", repo, "--head", opts.branch, "--base", opts.base ?? "main",
       "--title", opts.title, "--body", opts.body,
     ],
     worktree,
   );
-  const out = await mustRun(gh, ["pr", "view", opts.branch, "--json", "number,url"], worktree);
+  const out = await mustRun(gh, ["pr", "view", opts.branch, "--repo", repo, "--json", "number,url"], worktree);
   const pr = JSON.parse(out) as { number: number; url: string };
   return { number: pr.number, url: pr.url, reused: false };
 }
 
-export async function closePr(worktree: string, number: number, comment: string, gh = "gh"): Promise<void> {
-  await mustRun(gh, ["pr", "close", String(number), "--comment", comment], worktree);
+export async function closePr(
+  worktree: string,
+  number: number,
+  comment: string,
+  repo: string,
+  gh = "gh",
+): Promise<void> {
+  assertRepo(repo);
+  await mustRun(gh, ["pr", "close", String(number), "--repo", repo, "--comment", comment], worktree);
 }
 
 export async function waitForGate(

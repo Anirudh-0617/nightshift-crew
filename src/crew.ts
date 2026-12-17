@@ -7,11 +7,14 @@ import { renderMorningReport } from "./report.js";
 import { appendRunLog } from "./runlog.js";
 import { getQualityGate, searchIssues, trimTrailingSlashes, type SonarConfig, type SonarIssue } from "./sonar.js";
 import { triage } from "./triage.js";
-import { closePr, openPr, pushBranch, runTests, waitForGate } from "./verifier.js";
+import { assertOriginMatches, assertRepo, closePr, detectBaseBranch, openPr, pushBranch, runTests, waitForGate } from "./verifier.js";
 
 export type CrewConfig = {
   sonar: SonarConfig;
   repoDir: string;
+  /** "owner/name" every PR operation is pinned to. */
+  githubRepo: string;
+  baseBranch?: string;
   worktreesDir?: string;
   epochId: string;
   stateDir: string;
@@ -125,6 +128,9 @@ async function retrying<T>(
 export async function runCrew(
   cfg: CrewConfig,
 ): Promise<CrewResult> {
+  assertRepo(cfg.githubRepo);
+  await assertOriginMatches(cfg.repoDir, cfg.githubRepo);
+  const baseBranch = cfg.baseBranch ?? (await detectBaseBranch(cfg.repoDir));
   mkdirSync(cfg.stateDir, { recursive: true });
   const journalPath = join(cfg.stateDir, "journal.jsonl");
   const runLogPath = join(cfg.stateDir, "run-log.jsonl");
@@ -160,6 +166,7 @@ export async function runCrew(
       const branch = branchFor(issue);
       const worktree = await createWorktree(cfg.repoDir, branch, {
         worktreesDir: cfg.worktreesDir,
+        baseBranch,
       });
       let spec: string;
       try {
@@ -207,6 +214,8 @@ export async function runCrew(
       const link = `${trimTrailingSlashes(cfg.sonar.host)}/project/issues?id=${encodeURIComponent(cfg.sonar.projectKey)}&issues=${issue.key}&open=${issue.key}`;
       const pr = await retrying(cfg, 1, 30_000, () =>
         openPr(worktree, {
+          repo: cfg.githubRepo,
+          base: baseBranch,
           branch: fix.branch,
           title: `fix(sonar): ${issue.rule} in ${filePath(issue)}`,
           body: `Fixes SonarQube issue ${issue.key}: ${issue.message}\n\n${link}\n\nBuilt by Tirion, orchestrated by Omega`,
@@ -224,6 +233,7 @@ export async function runCrew(
           worktree,
           pr.number,
           `Closed by Night Shift Crew: SonarQube quality gate result was ${gate}. Needs human review.`,
+          cfg.githubRepo,
           cfg.gh,
         ),
       );

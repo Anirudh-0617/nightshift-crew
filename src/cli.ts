@@ -9,6 +9,8 @@ import { nextOccurrence, parseDuration, runWatch } from "./watch.js";
 export type FileConfig = {
   sonar: { host: string; organization: string; projectKey: string };
   repoDir: string;
+  githubRepo: string;
+  baseBranch?: string;
   stateDir: string;
   maxPrs?: number;
   model: string;
@@ -47,11 +49,15 @@ export function loadConfig(
     ["sonar.host", file.sonar?.host],
     ["sonar.organization", file.sonar?.organization],
     ["sonar.projectKey", file.sonar?.projectKey],
+    ["githubRepo", file.githubRepo],
     ["repoDir", file.repoDir],
     ["stateDir", file.stateDir],
     ["model", file.model],
   ] as const) {
     if (!v) throw new Error(`nightshift.config.json is missing "${k}"`);
+  }
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(file.githubRepo)) {
+    throw new Error(`nightshift.config.json: "githubRepo" must look like "owner/name"`);
   }
   const i = argv.indexOf("--epoch");
   const epochId = i >= 0 && argv[i + 1] ? argv[i + 1] : today();
@@ -76,6 +82,8 @@ export async function main(argv: string[], env = process.env, cwd = process.cwd(
     const cfg: CrewConfig = {
       sonar: { ...file.sonar, token },
       repoDir: resolve(cwd, file.repoDir),
+      githubRepo: file.githubRepo,
+      ...(file.baseBranch ? { baseBranch: file.baseBranch } : {}),
       stateDir: resolve(cwd, file.stateDir),
       epochId,
       ...(file.maxPrs !== undefined ? { maxPrs: file.maxPrs } : {}),

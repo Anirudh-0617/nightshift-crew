@@ -4,6 +4,8 @@
     "organization": "your-org",
     "projectKey": "your-org_your-repo"
   },
+  "githubRepo": "your-user/your-repo",
+  "baseBranch": "main",
   "repoDir": "../target-repo",
   "stateDir": ".nightshift-state",
   "maxPrs": 10,

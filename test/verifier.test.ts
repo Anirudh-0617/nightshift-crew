@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { closePr, openPr, pushBranch, runTests, waitForGate } from "../src/verifier.js";
+import { assertOriginMatches, closePr, openPr, pushBranch, runTests, waitForGate } from "../src/verifier.js";
 
 const fakeGh = join(process.cwd(), "test", "fixtures", "fake-gh.mjs");
 let base: string;
@@ -73,7 +73,7 @@ describe("pushBranch", () => {
 
 describe("openPr / closePr", () => {
   test("creates once, then reuses", async () => {
-    const o = { branch: "nightshift/X1", title: "t", body: "b", gh: fakeGh };
+    const o = { repo: "me/fork", branch: "nightshift/X1", title: "t", body: "b", gh: fakeGh };
     const first = await openPr(repo, o);
     expect(first).toEqual({ number: 1, url: "https://example.test/pr/1", reused: false });
     const second = await openPr(repo, o);
@@ -85,11 +85,44 @@ describe("openPr / closePr", () => {
   });
 
   test("closePr passes the comment", async () => {
-    await openPr(repo, { branch: "nightshift/X1", title: "t", body: "b", gh: fakeGh });
-    await closePr(repo, 1, "gate failed", fakeGh);
+    await openPr(repo, { repo: "me/fork", branch: "nightshift/X1", title: "t", body: "b", gh: fakeGh });
+    await closePr(repo, 1, "gate failed", "me/fork", fakeGh);
     const st = JSON.parse(readFileSync(process.env.FAKE_GH_STATE!, "utf8"));
-    expect(st.calls.at(-1)).toEqual(["pr", "close", "1", "--comment", "gate failed"]);
+    expect(st.calls.at(-1)).toEqual(["pr", "close", "1", "--repo", "me/fork", "--comment", "gate failed"]);
     expect(st.prs[0].state).toBe("closed");
+  });
+});
+
+describe("repo pinning", () => {
+  test("every gh call has --repo; create uses --base master", async () => {
+    await openPr(repo, { repo: "me/fork", base: "master", branch: "nightshift/X1", title: "t", body: "b", gh: fakeGh });
+    await closePr(repo, 1, "c", "me/fork", fakeGh);
+    const calls = JSON.parse(readFileSync(process.env.FAKE_GH_STATE!, "utf8")).calls as string[][];
+    expect(calls.length).toBeGreaterThanOrEqual(4);
+    for (const c of calls) expect(c[c.indexOf("--repo") + 1]).toBe("me/fork");
+    const create = calls.find((c) => c[1] === "create")!;
+    expect(create[create.indexOf("--base") + 1]).toBe("master");
+  });
+
+  test("invalid repo throws before gh runs", async () => {
+    for (const bad of ["", "nofork", "a/b/c"]) {
+      await expect(openPr(repo, { repo: bad, branch: "nightshift/X1", title: "t", body: "b", gh: fakeGh })).rejects.toThrow(
+        "Invalid GitHub repo",
+      );
+      await expect(closePr(repo, 1, "c", bad, fakeGh)).rejects.toThrow("Invalid GitHub repo");
+    }
+    expect(existsSync(process.env.FAKE_GH_STATE!)).toBe(false);
+  });
+
+  test("origin must match githubRepo", async () => {
+    for (const url of ["https://github.com/me/fork.git", "git@github.com:me/fork.git", "https://github.com/me/fork"]) {
+      git(repo, "remote", "set-url", "origin", url);
+      await assertOriginMatches(repo, "me/fork");
+    }
+    for (const url of ["https://github.com/upstream/fork.git", "https://evilgithub.com/me/fork", "/tmp/me/fork"]) {
+      git(repo, "remote", "set-url", "origin", url);
+      await expect(assertOriginMatches(repo, "me/fork")).rejects.toThrow("origin does not match githubRepo");
+    }
   });
 });
 
