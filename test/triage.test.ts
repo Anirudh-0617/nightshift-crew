@@ -35,10 +35,21 @@ describe("triage", () => {
     expect(r.skipped).toHaveLength(3);
   });
 
-  test("one per file", () => {
+  test("skips an issue within 10 lines of a selected one", () => {
     const r = triage([mk("a", { component: "p:f.ts", line: 5 }), mk("b", { component: "p:f.ts", line: 2 })]);
     expect(r.selected.map((i) => i.key)).toEqual(["b"]);
-    expect(r.skipped[0].reason).toBe("another issue in the same file is already selected");
+    expect(r.skipped[0].reason).toBe("too close to another selected issue");
+    const far = triage([mk("a", { component: "p:f.ts", line: 2 }), mk("b", { component: "p:f.ts", line: 13 })]);
+    expect(far.selected.map((i) => i.key)).toEqual(["a", "b"]);
+  });
+
+  test("at most perFileCap issues per file (default 3)", () => {
+    const issues = [1, 2, 3, 4].map((n) => mk(`k${n}`, { component: "p:f.ts", line: n * 100 }));
+    const r = triage(issues);
+    expect(r.selected.map((i) => i.key)).toEqual(["k1", "k2", "k3"]);
+    expect(r.skipped).toHaveLength(1);
+    expect(r.skipped[0].reason).toBe("file already has 3 selected issues");
+    expect(triage(issues, { perFileCap: 1 }).selected).toHaveLength(1);
   });
 
   test("orders by severity then component and line", () => {

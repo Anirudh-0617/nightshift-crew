@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -8,6 +8,22 @@ const execFileP = promisify(execFile);
 async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await execFileP("git", args, { cwd, maxBuffer: 16 * 1024 * 1024 });
   return stdout;
+}
+
+// A .gitignore entry "node_modules/" does not match a symlink, so exclude the bare name.
+async function linkNodeModules(repoDir: string, worktree: string): Promise<void> {
+  const modules = join(resolve(repoDir), "node_modules");
+  if (!existsSync(modules)) return;
+  const common = (await git(repoDir, ["rev-parse", "--git-common-dir"])).trim();
+  const infoDir = join(resolve(repoDir, common), "info");
+  const exclude = join(infoDir, "exclude");
+  mkdirSync(infoDir, { recursive: true });
+  const current = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
+  if (!current.split("\n").some((l) => l.trim() === "node_modules")) {
+    appendFileSync(exclude, `${current === "" || current.endsWith("\n") ? "" : "\n"}node_modules\n`);
+  }
+  const link = join(worktree, "node_modules");
+  if (!existsSync(link)) symlinkSync(modules, link, "dir");
 }
 
 export async function createWorktree(
@@ -26,6 +42,7 @@ export async function createWorktree(
   await git(repoDir, ["worktree", "prune"]);
   await git(repoDir, ["branch", "-D", branch]).catch(() => undefined);
   await git(repoDir, ["worktree", "add", "-b", branch, path, opts.baseRef ?? "HEAD"]);
+  await linkNodeModules(repoDir, path);
   return path;
 }
 

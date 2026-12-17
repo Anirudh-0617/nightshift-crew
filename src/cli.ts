@@ -3,7 +3,8 @@ import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createOllamaChatProvider, createProviderFromModel, type ModelProvider } from "@future-agi/omega-core";
-import { runCrew } from "./crew.js";
+import { runCrew, type CrewConfig } from "./crew.js";
+import { nextOccurrence, parseDuration, runWatch } from "./watch.js";
 
 export type FileConfig = {
   sonar: { host: string; organization: string; projectKey: string };
@@ -57,15 +58,22 @@ export function loadConfig(
   return { file, token, epochId };
 }
 
+function flag(argv: string[], name: string): string | undefined {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : undefined;
+}
+
 export async function main(argv: string[], env = process.env, cwd = process.cwd()): Promise<number> {
-  if (argv[0] !== "run") {
-    console.error("Usage: nightshift run [--epoch YYYY-MM-DD]");
+  const cmd = argv[0];
+  if (cmd !== "run" && cmd !== "watch") {
+    console.error("Usage: nightshift run [--epoch YYYY-MM-DD]\n       nightshift watch --until HH:MM [--interval 30m]");
     return 1;
   }
   try {
-    const { file, token, epochId } = loadConfig(cwd, env, argv.slice(1));
+    const rest = argv.slice(1);
+    const { file, token, epochId } = loadConfig(cwd, env, rest);
     const { provider, modelId } = buildProvider(file.model);
-    const result = await runCrew({
+    const cfg: CrewConfig = {
       sonar: { ...file.sonar, token },
       repoDir: resolve(cwd, file.repoDir),
       stateDir: resolve(cwd, file.stateDir),
@@ -73,8 +81,17 @@ export async function main(argv: string[], env = process.env, cwd = process.cwd(
       ...(file.maxPrs !== undefined ? { maxPrs: file.maxPrs } : {}),
       provider,
       modelId,
-    });
-    console.log(`Morning report: ${result.reportPath}`);
+    };
+    if (cmd === "run") {
+      const result = await runCrew(cfg);
+      console.log(`Morning report: ${result.reportPath}`);
+      return 0;
+    }
+    const until = flag(rest, "--until");
+    if (!until) throw new Error("watch needs --until HH:MM");
+    const intervalMs = parseDuration(flag(rest, "--interval") ?? "30m");
+    const result = await runWatch(cfg, { until: nextOccurrence(until, new Date()), intervalMs });
+    console.log(`Morning report after ${result.cycles} cycles: ${result.reportPath}`);
     return 0;
   } catch (e) {
     console.error(`nightshift: ${e instanceof Error ? e.message : String(e)}`);

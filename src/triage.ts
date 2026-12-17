@@ -10,6 +10,8 @@ const DEFAULT_SKIP: RegExp[] = [
   /\.min\.js$/,
 ];
 
+const PROXIMITY_LINES = 10;
+
 function sevRank(s: string): number {
   const i = SEVERITY.indexOf(s);
   return i === -1 ? SEVERITY.length : i;
@@ -17,9 +19,10 @@ function sevRank(s: string): number {
 
 export function triage(
   issues: SonarIssue[],
-  opts: { maxPrs?: number; allowTypes?: string[]; skipPathPatterns?: RegExp[] } = {},
+  opts: { maxPrs?: number; perFileCap?: number; allowTypes?: string[]; skipPathPatterns?: RegExp[] } = {},
 ): { selected: SonarIssue[]; skipped: { issue: SonarIssue; reason: string }[] } {
   const maxPrs = opts.maxPrs ?? 10;
+  const perFileCap = opts.perFileCap ?? 3;
   const allow = opts.allowTypes ?? ["CODE_SMELL", "BUG"];
   const patterns = opts.skipPathPatterns ?? DEFAULT_SKIP;
   const selected: SonarIssue[] = [];
@@ -44,14 +47,21 @@ export function triage(
       a.key.localeCompare(b.key),
   );
 
-  const files = new Set<string>();
+  const byFile = new Map<string, SonarIssue[]>();
   for (const issue of candidates) {
-    if (files.has(issue.component)) {
-      skipped.push({ issue, reason: "another issue in the same file is already selected" });
+    const inFile = byFile.get(issue.component) ?? [];
+    const tooClose =
+      issue.line !== undefined &&
+      inFile.some((o) => o.line !== undefined && Math.abs(o.line - (issue.line as number)) <= PROXIMITY_LINES);
+    if (inFile.length >= perFileCap) {
+      skipped.push({ issue, reason: `file already has ${perFileCap} selected issues` });
+    } else if (tooClose) {
+      skipped.push({ issue, reason: "too close to another selected issue" });
     } else if (selected.length >= maxPrs) {
       skipped.push({ issue, reason: "nightly cap reached" });
     } else {
-      files.add(issue.component);
+      inFile.push(issue);
+      byFile.set(issue.component, inFile);
       selected.push(issue);
     }
   }

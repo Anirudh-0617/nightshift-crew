@@ -11,6 +11,7 @@
   "scripts": {
     "build": "tsc",
     "night": "node dist/cli.js run",
+    "watch": "node dist/cli.js watch",
     "test": "vitest run"
   },
   "dependencies": {

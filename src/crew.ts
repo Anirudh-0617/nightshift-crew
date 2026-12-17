@@ -16,6 +16,8 @@ export type CrewConfig = {
   epochId: string;
   stateDir: string;
   maxPrs?: number;
+  /** Issue keys already handled earlier tonight; never selected again. */
+  excludeIssueKeys?: string[];
   provider: ModelProvider;
   modelId: string;
   tirionBin?: string;
@@ -24,6 +26,23 @@ export type CrewConfig = {
   gateTimeoutMs?: number;
   gateIntervalMs?: number;
   sleep?: (ms: number) => Promise<void>;
+};
+
+export type CrewOutcome = {
+  key: string;
+  status: "fixed" | "needs_human" | "failed";
+  message: string;
+  where: string;
+  prUrl?: string;
+  reason?: string;
+};
+export type CrewResult = {
+  reportPath: string;
+  fixed: number;
+  needsHuman: number;
+  failed: number;
+  skipped: number;
+  outcomes?: CrewOutcome[];
 };
 
 type FixResult = { ok: boolean; branch: string; reason?: string };
@@ -105,7 +124,7 @@ async function retrying<T>(
 
 export async function runCrew(
   cfg: CrewConfig,
-): Promise<{ reportPath: string; fixed: number; needsHuman: number; failed: number; skipped: number }> {
+): Promise<CrewResult> {
   mkdirSync(cfg.stateDir, { recursive: true });
   const journalPath = join(cfg.stateDir, "journal.jsonl");
   const runLogPath = join(cfg.stateDir, "run-log.jsonl");
@@ -124,7 +143,8 @@ export async function runCrew(
       id: "triage",
       kind: "compute",
       run: async (prior) => {
-        const issues = (prior.scout as { issues: SonarIssue[] }).issues;
+        const exclude = new Set(cfg.excludeIssueKeys ?? []);
+        const issues = (prior.scout as { issues: SonarIssue[] }).issues.filter((i) => !exclude.has(i.key));
         return json(triage(issues, { maxPrs: cfg.maxPrs }));
       },
     },
@@ -266,8 +286,22 @@ export async function runCrew(
       }
       const reportPath = join(cfg.stateDir, `morning-report-${cfg.epochId}.md`);
       writeFileSync(reportPath, md);
+      const where = (i: SonarIssue) => `${filePath(i)}${i.line !== undefined ? `:${i.line}` : ""}`;
+      const outcomes: CrewOutcome[] = [
+        ...fixed.map((f) => ({ key: f.issue.key, status: "fixed" as const, message: f.issue.message, where: where(f.issue), prUrl: f.prUrl })),
+        ...needsHuman.map((n) => ({
+          key: n.issue.key,
+          status: "needs_human" as const,
+          message: n.issue.message,
+          where: where(n.issue),
+          reason: n.reason,
+          ...(n.prUrl ? { prUrl: n.prUrl } : {}),
+        })),
+        ...failed.map((f) => ({ key: f.issue.key, status: "failed" as const, message: f.issue.message, where: where(f.issue), reason: f.error })),
+      ];
       return {
         reportPath,
+        outcomes,
         fixed: fixed.length,
         needsHuman: needsHuman.length,
         failed: failed.length,
@@ -281,11 +315,5 @@ export async function runCrew(
     reportStep,
   ];
   const work = await runNight({ ...common, taskId: "nightshift-work", steps: workSteps });
-  return work.results.report as {
-    reportPath: string;
-    fixed: number;
-    needsHuman: number;
-    failed: number;
-    skipped: number;
-  };
+  return work.results.report as CrewResult;
 }
