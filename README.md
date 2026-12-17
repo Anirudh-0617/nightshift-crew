@@ -11,7 +11,7 @@ Vortex is a paid add-on and unavailable for the event (see https://github.com/ti
 ## How it works
 
 1. Scout: fetch open issues from SonarQube Cloud (`src/sonar.ts`).
-2. Triage: pick safe issues, one per file, capped, ordered by severity (`src/triage.ts`).
+2. Triage: pick safe issues, at most 3 per file and at least 10 lines apart, capped, ordered by severity (`src/triage.ts`).
 3. Fix: create a worktree and run Tirion headless (`src/fixer.ts`).
 4. Verify: run tests, push, open the PR, wait for the quality gate, close the PR if it fails (`src/verifier.ts`).
 5. Report: render the Morning Report (`src/report.ts`).
@@ -48,10 +48,20 @@ export SONAR_TOKEN=...
 npm ci && npm run build && npm run night
 ```
 
+## Watch mode
+
+For an all-night unattended run:
+
+```
+npm run watch -- --until 06:00 --interval 30m
+```
+
+It runs one crew cycle per interval until the next local occurrence of the `--until` time, then writes the night's Morning Report. Issues already handled earlier in the night are not picked again. If you restart a single run by hand with `npm run night`, reuse the same `--epoch` so it resumes instead of starting over.
+
 ## Safety
 
 - Never pushes to main and never force-pushes. Branches are named `nightshift/<issue>`.
-- One issue per file per night.
+- At most 3 issues per file, at least 10 lines apart.
 - A nightly cap on pull requests.
 - If Tirion changes files other than the issue's file and its tests, the fix is rejected.
 
@@ -59,15 +69,27 @@ npm ci && npm run build && npm run night
 
 `npm test` runs the vitest suite with no network and no real model. It covers the SonarQube client, triage, the report, the git worktree and Tirion wrapper, the verifier (against a local bare repo and a fake `gh`), the CLI config, and an end-to-end crew run with fakes. It includes a real kill -9 test: a child process is killed mid-step, then restarted, and the test checks that finished steps ran only once and the run resumed.
 
+## Results: night of Dec 17, 2026
+
+The unattended watch ran from `watch.start` at 18:02:02 IST to `watch.end` at 00:54:31 IST (6 h 52 min), with no restart and no human input. Evidence is in [docs/runs/2026-12-17/](docs/runs/2026-12-17/).
+
+- Cycles: 11 in that run (`watch.end` reports 11). The final report also counts an earlier cycle from a first start at 17:54 IST, so it shows 12.
+- Fixes ready to merge: 15 (pull requests 3 to 17).
+- Failed: 21 in the report. Most were the Claude plan's usage allowance running out (the report shows "allowance with the provider is used up"). 3 were a sign-in error in an earlier session.
+- Skipped: the report's total (2622) counts the same backlog issue once per cycle, so it is not a count of distinct issues.
+
+Commits fc04419 (18:23 IST) and 4d86908 (18:44 IST) were separate development work; the watch process ran the code it started with and was never restarted or answered.
+
 ## Built with
 
-- Tirion (Sonar's coding agent, main build tool)
+- Tirion (main build tool)
+- Claude (wrote build specs for Tirion and reviewed every change)
 - Omega (agent runtime)
-- SonarQube Cloud (verification)
-- Claude (writes task specs and reviews Tirion's changes)
-
-Tirion was the main build tool, and Claude wrote the specs and reviewed every change.
-
-## Status
-
-Work in progress.
+- Ollama with qwen3:8b (runtime spec writer and reporter agents)
+- SonarQube Cloud (scouting and quality gates)
+- The hosted SonarQube MCP server (Tirion's SonarQube access)
+- GitHub CLI `gh`
+- Node
+- TypeScript
+- vitest
+- GitHub Actions
