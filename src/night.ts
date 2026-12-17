@@ -50,7 +50,7 @@ export async function runNight(opts: {
     const expiresAt = Date.parse(claim.at) + claim.leaseMs;
     const waitMs = Math.min(expiresAt - Date.now(), claim.leaseMs + 5000);
     if (waitMs > 0) {
-      appendRunLog(runLogPath, { event: "run.waiting_for_lease", stepId: r.stepId, waitMs });
+      appendRunLog(runLogPath, { event: "run.waiting_for_lease", epochId, stepId: r.stepId, waitMs });
       await new Promise((res) => setTimeout(res, waitMs));
     }
   }
@@ -74,11 +74,12 @@ export async function runNight(opts: {
     handler: async (ctx: { priorResults: Readonly<Record<string, unknown>> }) => {
       ranStepIds.push(step.id);
       const start = Date.now();
-      appendRunLog(runLogPath, { event: "step.start", stepId: step.id, kind: step.kind });
+      appendRunLog(runLogPath, { event: "step.start", epochId, stepId: step.id, kind: step.kind });
       try {
         const result = await step.run({ ...ctx.priorResults });
         appendRunLog(runLogPath, {
           event: "step.finish",
+          epochId,
           stepId: step.id,
           status: "succeeded",
           durationMs: Date.now() - start,
@@ -88,6 +89,7 @@ export async function runNight(opts: {
         stepError = err;
         appendRunLog(runLogPath, {
           event: "step.finish",
+          epochId,
           stepId: step.id,
           status: "failed",
           durationMs: Date.now() - start,

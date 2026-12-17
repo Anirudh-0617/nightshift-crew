@@ -22,7 +22,9 @@ Vortex is a paid add-on and unavailable for the event (see https://github.com/ti
 
 If the process is killed mid-night (for example `kill -9`) and restarted with the same epoch, it reads the journal and resumes. Finished steps are replayed from the journal and not redone. A step left half-done by the killed process holds a claim lease, so the restart waits for that lease to expire, logs `run.waiting_for_lease`, then takes the step over. The run log records `run.resume`.
 
-To try it:
+To see it end to end on the real crew, run `scripts/plug-demo.sh`: it starts a night, kills the whole process tree with `kill -9` mid-fix, restarts the same epoch, and prints a PASS or FAIL verdict. Output goes to `docs/runs/<epoch>/`.
+
+To try it by hand:
 
 ```
 npm run night -- --epoch 2030-01-01   # start a night
