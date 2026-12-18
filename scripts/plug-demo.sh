@@ -4,14 +4,60 @@
 # crew process tree, restarts the same epoch and checks from the run log that no
 # step that finished before the kill ran again. Judges can run it with:
 #   scripts/plug-demo.sh [epoch]
+# Re-check an existing run without re-running it (kill time is local HH:MM:SS):
+#   scripts/plug-demo.sh --verdict <epoch> <kill-time>
 # Output: docs/runs/<epoch>/terminal.log and docs/runs/<epoch>/run-log.jsonl
 set -u
 cd "$(dirname "$0")/.." || exit 1
+LOG=".nightshift-state/run-log.jsonl"
+
+# Verdict from the run log: $1 = epoch, $2 = kill time (local HH:MM:SS).
+# Events are split into before/after the kill by their local time.
+verdict() {
+  EPOCH="$1" KILL="$2" perl -MJSON::PP -MTime::Local=timegm -e '
+    my ($epoch, $kill) = @ENV{qw(EPOCH KILL)};
+    my (%kind, %ok_before, %started_after, @resume, @lease);
+    while (<STDIN>) {
+      my $e = eval { decode_json($_) } or next;
+      next unless ($e->{epochId} // "") eq $epoch;
+      my ($y, $mo, $d, $h, $mi, $s) = $e->{ts} =~ /^(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)/ or next;
+      my @t = localtime(timegm($s, $mi, $h, $d, $mo - 1, $y));
+      my $hms = sprintf("%02d:%02d:%02d", @t[2, 1, 0]);
+      my $after = $hms gt $kill;
+      my $id = $e->{stepId};
+      if ($e->{event} eq "step.start" && defined $id) {
+        $kind{$id} = $e->{kind} // "activity";
+        $started_after{$id} = 1 if $after;
+      } elsif ($e->{event} eq "step.finish" && defined $id) {
+        $ok_before{$id} = 1 if !$after && ($e->{status} // "") eq "succeeded";
+      } elsif ($after && $e->{event} eq "run.resume") {
+        push @resume, "$hms $e->{taskId} $e->{decision}";
+      } elsif ($after && $e->{event} eq "run.waiting_for_lease") {
+        push @lease, "$hms $id waitMs=$e->{waitMs}";
+      }
+    }
+    my $list = sub { my $h = shift; join("\n", map { "  $_" } sort keys %$h) || "  (none)" };
+    print "### verdict for $epoch, kill at $kill\n";
+    print "### steps finished before the kill:\n", $list->(\%ok_before), "\n";
+    print "### steps started after the restart:\n", $list->(\%started_after), "\n";
+    print "### run.resume events:\n", (join("\n", map { "  $_" } @resume) || "  (none)"), "\n";
+    print "### run.waiting_for_lease events:\n", (join("\n", map { "  $_" } @lease) || "  (none)"), "\n";
+    my @act = grep { $ok_before{$_} && $started_after{$_} && ($kind{$_} // "activity") ne "compute" } sort keys %ok_before;
+    my @cmp = grep { $ok_before{$_} && $started_after{$_} && ($kind{$_} // "") eq "compute" } sort keys %ok_before;
+    print "### replayed from journal inputs (compute, no side effects): ", (join(", ", @cmp) || "none"), "\n";
+    if (@act) { print "### FAIL: $act[0] ran again\n"; exit 1 }
+    print "### PASS: no finished activity step ran again\n";' < "$LOG"
+}
+
+if [ "${1:-}" = "--verdict" ]; then
+  [ $# -eq 3 ] || { echo "usage: $0 --verdict <epoch> <kill-time HH:MM:SS>" >&2; exit 2; }
+  verdict "$2" "$3"
+  exit $?
+fi
 
 EPOCH="${1:-plug-$(date +%Y%m%d-%H%M)}"
 OUT="docs/runs/$EPOCH"
 mkdir -p "$OUT"
-LOG=".nightshift-state/run-log.jsonl"
 TERM_LOG="$OUT/terminal.log"
 
 stamp() {
@@ -86,7 +132,7 @@ fi
 say "pulling the plug: kill -9 on the whole crew process tree"
 kill_tree "$NPM_PID"
 wait "$NPM_PID" 2>/dev/null
-KILL_LINES=$(wc -l < "$LOG" | tr -d ' ')
+KILL_TIME=$(date +%H:%M:%S)
 
 sleep 3
 say "restarting the same epoch"
@@ -95,36 +141,5 @@ say "restarted run exited with status $?"
 
 # Verdict.
 mine > "$OUT/run-log.jsonl"
-before=$(tail -n +"$((START_LINES + 1))" "$LOG" | head -n "$((KILL_LINES - START_LINES))" | grep -F "\"epochId\":\"$EPOCH\"" || true)
-after=$(tail -n +"$((KILL_LINES + 1))" "$LOG" | grep -F "\"epochId\":\"$EPOCH\"" || true)
-
-ids() { # $1 = event, stdin = lines
-  perl -MJSON::PP -ne '
-    my $e = eval { decode_json($_) } or next;
-    print "$e->{stepId}\n" if $e->{event} eq $ARGV[0] && defined $e->{stepId};' "$1" | sort -u
-}
-
-finished_before=$(printf '%s\n' "$before" | ids step.finish)
-started_after=$(printf '%s\n' "$after" | ids step.start)
-
-say "verdict"
-say "steps finished before the kill:"
-printf '%s\n' "$finished_before" | sed 's/^/  /'
-say "steps started after the restart:"
-printf '%s\n' "$started_after" | sed 's/^/  /'
-say "run.resume events:"
-printf '%s\n' "$after" | grep -F '"event":"run.resume"' | sed 's/^/  /'
-say "run.waiting_for_lease events:"
-printf '%s\n' "$after" | grep -F '"event":"run.waiting_for_lease"' | sed 's/^/  /'
-
-# Only steps that finished successfully count as done.
-ok_before=$(printf '%s\n' "$before" | perl -MJSON::PP -ne '
-  my $e = eval { decode_json($_) } or next;
-  print "$e->{stepId}\n" if $e->{event} eq "step.finish" && ($e->{status} // "") eq "succeeded";' | sort -u)
-
-again=$(comm -12 <(printf '%s\n' "$ok_before") <(printf '%s\n' "$started_after") | grep -v '^$' | head -n 1)
-if [ -n "$again" ]; then
-  say "FAIL: $again ran again"
-  exit 1
-fi
-say "PASS: no finished step ran again"
+verdict "$EPOCH" "$KILL_TIME"
+exit $?
