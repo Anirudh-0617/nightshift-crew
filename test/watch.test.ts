@@ -64,7 +64,7 @@ test("cycles stop at until and the final report aggregates", async () => {
   expect(r.cycles).toBe(2);
   expect(epochs).toEqual(["2030-01-01-c1", "2030-01-01-c2"]);
   const md = readFileSync(r.reportPath, "utf8");
-  expect(md).toContain("1 fixes ready to merge, 1 need you, 1 failed, 3 skipped");
+  expect(md).toContain("1 fixes ready to merge, 1 need you, 1 failed, 1 skipped (still in the backlog)");
   expect(md).toContain("https://pr/a");
   expect(md).toContain("https://pr/c");
   expect(md).toContain("## Failed");

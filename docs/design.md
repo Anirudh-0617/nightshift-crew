@@ -1,5 +1,7 @@
 # Night Shift Crew: design
 
+> Original design plan written before the build. The code differs; see README.md for how it works now.
+
 Overnight, a small team of agents works through open SonarQube Cloud issues in a target GitHub repo and leaves verified pull requests plus a Morning Report. Omega details come from `docs/omega-notes.md`.
 
 ## 1. Goal and hackathon constraints

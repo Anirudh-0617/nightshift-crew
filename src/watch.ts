@@ -162,7 +162,8 @@ function renderNightReport(night: string, log: Ev[], until: Date, target: string
   let skipped = 0;
   for (const e of ends.values()) {
     outcomes.push(...((e.outcomes as CrewOutcome[] | undefined) ?? []));
-    skipped += Number(e.skipped ?? 0);
+    // Cycle results carry only counts, and the same backlog issue is skipped every cycle: use the last cycle's count.
+    skipped = Number(e.skipped ?? 0);
   }
   const by = (s: CrewOutcome["status"]) => outcomes.filter((o) => o.status === s);
   const fixed = by("fixed");
@@ -171,7 +172,7 @@ function renderNightReport(night: string, log: Ev[], until: Date, target: string
   const out: string[] = [
     `# Morning Report ${night}`,
     "",
-    `${fixed.length} fixes ready to merge, ${needs.length} need you, ${failed.length} failed, ${skipped} skipped`,
+    `${fixed.length} fixes ready to merge, ${needs.length} need you, ${failed.length} failed, ${skipped} skipped (still in the backlog)`,
     "",
     `Target: ${target}`,
     `Cycles: ${ends.size + errors.length} (${errors.length} with errors), resumes: ${resumes}, watched until ${until.toISOString()}`,
