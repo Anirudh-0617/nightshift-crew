@@ -33,12 +33,16 @@ afterEach(() => {
 describe("createWorktree", () => {
   test("creates branch and path; recreating discards edits", async () => {
     const wt = await createWorktree(repo, "nightshift/AX1");
-    expect(wt).toBe(join(base, ".nightshift-worktrees", "nightshift__AX1"));
+    expect(wt.startsWith(join(base, ".nightshift-worktrees", "nightshift__AX1-"))).toBe(true);
     expect(git(repo, "branch", "--list", "nightshift/AX1")).toContain("nightshift/AX1");
     writeFileSync(join(wt, "junk.txt"), "x");
+    // Second attempt: unique path, same branch, old worktree (orphan stand-in) removed, no failure.
+    await new Promise((r) => setTimeout(r, 5));
     const wt2 = await createWorktree(repo, "nightshift/AX1");
-    expect(wt2).toBe(wt);
+    expect(wt2).not.toBe(wt);
+    expect(existsSync(wt)).toBe(false);
     expect(existsSync(join(wt2, "junk.txt"))).toBe(false);
+    expect(git(wt2, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("nightshift/AX1");
   });
 
   test("rejects branch without nightshift/ prefix", async () => {

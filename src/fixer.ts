@@ -35,12 +35,18 @@ export async function createWorktree(
     throw new Error(`Refusing branch "${branch}": must start with "nightshift/"`);
   }
   const root = resolve(opts.worktreesDir ?? join(repoDir, "..", ".nightshift-worktrees"));
-  const path = join(root, branch.replace(/\//g, "__"));
-  if (existsSync(path)) {
-    await git(repoDir, ["worktree", "remove", "--force", path]).catch(() => undefined);
+  // Unique per attempt, so a Tirion orphaned by kill -9 cannot collide with the retry.
+  const path = join(root, `${branch.replace(/\//g, "__")}-${Date.now().toString(36)}`);
+  // Remove leftover worktrees of earlier attempts that hold this branch.
+  const listing = await git(repoDir, ["worktree", "list", "--porcelain"]);
+  let cur = "";
+  for (const line of listing.split("\n")) {
+    if (line.startsWith("worktree ")) cur = line.slice(9);
+    else if (line === `branch refs/heads/${branch}` && cur) {
+      await git(repoDir, ["worktree", "remove", "--force", cur]).catch(() => undefined);
+    }
   }
   await git(repoDir, ["worktree", "prune"]);
-  await git(repoDir, ["branch", "-D", branch]).catch(() => undefined);
   let base = opts.baseRef ?? "HEAD";
   if (!opts.baseRef && opts.baseBranch) {
     const ref = `origin/${opts.baseBranch}`;
@@ -50,7 +56,7 @@ export async function createWorktree(
     );
     if (ok) base = ref;
   }
-  await git(repoDir, ["worktree", "add", "-b", branch, path, base]);
+  await git(repoDir, ["worktree", "add", "-B", branch, path, base]);
   await linkNodeModules(repoDir, path);
   return path;
 }

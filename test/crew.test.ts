@@ -77,6 +77,7 @@ afterEach(() => {
   delete process.env.FAKE_GH_STATE;
   delete process.env.FAKE_GH_FAIL_CREATE;
   delete process.env.FAKE_GH_OPEN_BRANCHES;
+  delete process.env.FAKE_GH_IS_FORK;
   delete process.env.FAKE_TIRION_LOG;
   rmSync(base, { recursive: true, force: true });
 });
@@ -124,7 +125,7 @@ test("every gh call is pinned to the configured repo and base", async () => {
   await runCrew({ ...cfg, baseBranch: "master" });
   const calls = JSON.parse(readFileSync(process.env.FAKE_GH_STATE!, "utf8")).calls as string[][];
   expect(calls.length).toBeGreaterThan(0);
-  for (const c of calls) expect(c[c.indexOf("--repo") + 1]).toBe("me/fork");
+  for (const c of calls.filter((x) => x[0] !== "repo")) expect(c[c.indexOf("--repo") + 1]).toBe("me/fork");
   for (const c of calls.filter((x) => x[1] === "create")) expect(c[c.indexOf("--base") + 1]).toBe("master");
 }, 60_000);
 
@@ -151,3 +152,17 @@ test("origin mismatch throws and does nothing", async () => {
   expect(existsSync(join(cfg.stateDir, "journal.jsonl"))).toBe(false);
   expect(existsSync(process.env.FAKE_GH_STATE!)).toBe(false);
 });
+
+test("a fix step that throws does not abort the night", async () => {
+  const r = await runCrew({ ...cfg, tirionBin: "/nonexistent/tirion" });
+  expect(r).toMatchObject({ fixed: 0, failed: 2 });
+  expect(existsSync(r.reportPath)).toBe(true);
+}, 60_000);
+
+test("refuses a non-fork unless allowNonFork", async () => {
+  process.env.FAKE_GH_IS_FORK = "false";
+  await expect(runCrew(cfg)).rejects.toThrow("not a fork");
+  expect(existsSync(join(cfg.stateDir, "journal.jsonl"))).toBe(false);
+  const r = await runCrew({ ...cfg, allowNonFork: true });
+  expect(r.fixed + r.needsHuman).toBe(2);
+}, 60_000);

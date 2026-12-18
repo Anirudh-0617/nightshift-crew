@@ -9,7 +9,9 @@ st.calls.push(a);
 const opt = (n) => a[a.indexOf(n) + 1];
 const save = () => writeFileSync(file, JSON.stringify(st));
 
-if (a[0] === "pr" && a[1] === "list" && a.includes("--search")) {
+if (a[0] === "repo" && a[1] === "view") {
+  console.log(process.env.FAKE_GH_IS_FORK ?? "true");
+} else if (a[0] === "pr" && a[1] === "list" && a.includes("--search")) {
   const extra = (process.env.FAKE_GH_OPEN_BRANCHES ?? "").split(",").filter(Boolean);
   const names = [...st.prs.filter((p) => p.state === "open").map((p) => p.head), ...extra];
   console.log(JSON.stringify(names.map((headRefName) => ({ headRefName }))));

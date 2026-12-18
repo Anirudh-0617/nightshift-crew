@@ -6,9 +6,10 @@ function run(
   cmd: string,
   args: string[],
   cwd: string,
+  env?: NodeJS.ProcessEnv,
 ): Promise<{ code: number; stdout: string; stderr: string; combined: string }> {
   return new Promise((res, rej) => {
-    const child = spawn(cmd, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let combined = "";
@@ -33,11 +34,24 @@ async function mustRun(cmd: string, args: string[], cwd: string): Promise<string
   return r.stdout;
 }
 
+const SECRET_ENV = ["SONAR_TOKEN", "SONARQUBE_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
+
+export async function assertIsFork(repoDir: string, repo: string, gh = "gh"): Promise<void> {
+  assertRepo(repo);
+  const out = await mustRun(gh, ["repo", "view", repo, "--json", "isFork", "-q", ".isFork"], repoDir);
+  if (out.trim() !== "true") {
+    throw new Error(`${repo} is not a fork; set allowNonFork: true to run against it anyway`);
+  }
+}
+
 export async function runTests(
   worktree: string,
   cmd: string[] = ["npm", "test"],
 ): Promise<{ ok: boolean; exitCode: number; outputTail: string }> {
-  const r = await run(cmd[0], cmd.slice(1), worktree);
+  // Untrusted, Tirion-edited code must not see secrets.
+  const env = { ...process.env };
+  for (const k of SECRET_ENV) delete env[k];
+  const r = await run(cmd[0], cmd.slice(1), worktree, env);
   return { ok: r.code === 0, exitCode: r.code, outputTail: r.combined.slice(-4000) };
 }
 

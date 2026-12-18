@@ -6,6 +6,7 @@
   },
   "githubRepo": "your-user/your-repo",
   "baseBranch": "main",
+  "allowNonFork": false,
   "repoDir": "../target-repo",
   "stateDir": ".nightshift-state",
   "maxPrs": 10,

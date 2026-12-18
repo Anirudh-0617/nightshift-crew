@@ -1,5 +1,7 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { runAgent, type ModelProvider } from "@future-agi/omega-core";
 import { changedFiles, createWorktree, runTirionHeadless } from "./fixer.js";
 import { runNight, type NightStep } from "./night.js";
@@ -7,7 +9,9 @@ import { buildFacts, factsSummary, renderMorningReport, SUMMARY_INSTRUCTIONS, va
 import { appendRunLog } from "./runlog.js";
 import { getQualityGate, searchIssues, trimTrailingSlashes, type SonarConfig, type SonarIssue } from "./sonar.js";
 import { triage } from "./triage.js";
-import { assertOriginMatches, assertRepo, closePr, detectBaseBranch, openNightshiftBranches, openPr, pushBranch, runTests, waitForGate } from "./verifier.js";
+import { assertOriginMatches, assertRepo, closePr, assertIsFork, detectBaseBranch, openNightshiftBranches, openPr, pushBranch, runTests, waitForGate } from "./verifier.js";
+
+const execFileP = promisify(execFile);
 
 export type CrewConfig = {
   sonar: SonarConfig;
@@ -15,6 +19,8 @@ export type CrewConfig = {
   /** "owner/name" every PR operation is pinned to. */
   githubRepo: string;
   baseBranch?: string;
+  /** Allow running against a repo that is not a GitHub fork. */
+  allowNonFork?: boolean;
   worktreesDir?: string;
   epochId: string;
   stateDir: string;
@@ -48,7 +54,7 @@ export type CrewResult = {
   outcomes?: CrewOutcome[];
 };
 
-type FixResult = { ok: boolean; branch: string; reason?: string };
+type FixResult = { ok: boolean; branch: string; worktree?: string; reason?: string };
 type VerifyResult = {
   status: "fixed" | "needs_human" | "failed";
   prUrl?: string;
@@ -134,6 +140,12 @@ export async function runCrew(
   mkdirSync(cfg.stateDir, { recursive: true });
   const journalPath = join(cfg.stateDir, "journal.jsonl");
   const runLogPath = join(cfg.stateDir, "run-log.jsonl");
+  try {
+    await execFileP("git", ["-C", cfg.repoDir, "fetch", "origin", baseBranch]);
+  } catch (e) {
+    appendRunLog(runLogPath, { event: "fetch.error", baseBranch, message: errMsg(e) });
+  }
+  if (!cfg.allowNonFork) await assertIsFork(cfg.repoDir, cfg.githubRepo, cfg.gh);
   const common = { epochId: cfg.epochId, journalPath, runLogPath };
 
   // Phase A: plan.
@@ -184,6 +196,17 @@ export async function runCrew(
     kind: "activity",
     run: async (): Promise<FixResult> => {
       const branch = branchFor(issue);
+      try {
+        return await fixBody(issue, branch);
+      } catch (e) {
+        appendRunLog(runLogPath, { event: "step.error", stepId: `fix:${issue.key}`, message: errMsg(e) });
+        return { ok: false, branch, reason: errMsg(e) };
+      }
+    },
+  });
+
+  const fixBody = async (issue: SonarIssue, branch: string): Promise<FixResult> => {
+    {
       const worktree = await createWorktree(cfg.repoDir, branch, {
         worktreesDir: cfg.worktreesDir,
         baseBranch,
@@ -212,20 +235,19 @@ export async function runCrew(
       if (files.length === 0) return { ok: false, branch, reason: "tirion changed no files" };
       const stray = files.filter((f) => f !== filePath(issue) && !TEST_FILE.test(f));
       if (stray.length > 0) {
-        return { ok: false, branch, reason: `tirion changed unexpected files: ${stray.join(", ")}` };
+        return { ok: false, branch, worktree, reason: `tirion changed unexpected files: ${stray.join(", ")}` };
       }
-      return { ok: true, branch };
-    },
-  });
+      return { ok: true, branch, worktree };
+    }
+  };
 
   const verifyStep = (issue: SonarIssue): NightStep => {
     const body = async (prior: Record<string, unknown>): Promise<VerifyResult> => {
       const fix = prior[`fix:${issue.key}`] as FixResult;
       if (!fix.ok) return { status: "failed", reason: fix.reason ?? "fix failed" };
-      const worktree = join(
-        cfg.worktreesDir ?? join(cfg.repoDir, "..", ".nightshift-worktrees"),
-        fix.branch.replace(/\//g, "__"),
-      );
+      const worktree =
+        fix.worktree ??
+        join(cfg.worktreesDir ?? join(cfg.repoDir, "..", ".nightshift-worktrees"), fix.branch.replace(/\//g, "__"));
       const tests = await runTests(worktree, cfg.testCmd);
       if (!tests.ok) {
         return { status: "failed", reason: `tests failed (exit ${tests.exitCode}): ${tests.outputTail.slice(-300)}` };

@@ -93,6 +93,20 @@ describe("openPr / closePr", () => {
   });
 });
 
+describe("runTests env", () => {
+  test("secrets are not passed to the test command", async () => {
+    process.env.SONAR_TOKEN = "s1";
+    process.env.GITHUB_TOKEN = "g1";
+    try {
+      const r = await runTests(repo, [process.execPath, "-e", "console.log('T=' + [process.env.SONAR_TOKEN, process.env.GITHUB_TOKEN, process.env.PATH ? 'p' : ''].join(','))"]);
+      expect(r.outputTail).toContain("T=,,p");
+    } finally {
+      delete process.env.SONAR_TOKEN;
+      delete process.env.GITHUB_TOKEN;
+    }
+  });
+});
+
 describe("repo pinning", () => {
   test("every gh call has --repo; create uses --base master", async () => {
     await openPr(repo, { repo: "me/fork", base: "master", branch: "nightshift/X1", title: "t", body: "b", gh: fakeGh });

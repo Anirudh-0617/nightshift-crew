@@ -11,6 +11,7 @@ export type FileConfig = {
   repoDir: string;
   githubRepo: string;
   baseBranch?: string;
+  allowNonFork?: boolean;
   stateDir: string;
   maxPrs?: number;
   model: string;
@@ -86,6 +87,7 @@ export async function main(argv: string[], env = process.env, cwd = process.cwd(
       repoDir: resolve(cwd, file.repoDir),
       githubRepo: file.githubRepo,
       ...(file.baseBranch ? { baseBranch: file.baseBranch } : {}),
+      ...(file.allowNonFork ? { allowNonFork: true } : {}),
       stateDir: resolve(cwd, file.stateDir),
       epochId,
       ...(file.maxPrs !== undefined ? { maxPrs: file.maxPrs } : {}),
