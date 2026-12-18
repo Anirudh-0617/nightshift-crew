@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { echoModel } from "@future-agi/omega-core";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { runCrew, type CrewConfig } from "../src/crew.js";
+import { branchFor, runCrew, type CrewConfig } from "../src/crew.js";
 
 const fx = (n: string) => join(process.cwd(), "test", "fixtures", n);
 let base: string;
@@ -144,6 +144,12 @@ test("issue with an open nightshift PR is skipped; others unaffected; rerun repl
   expect(r2).toMatchObject({ skipped: 1 });
   expect(tirionRuns()).toBe(1);
 }, 60_000);
+
+test("branch names differ for keys differing only in case", () => {
+  const mk = (key: string) => ({ key, rule: "r", severity: "MAJOR", type: "CODE_SMELL", component: "p:a.ts", message: "m" });
+  expect(branchFor(mk("AbJC"))).not.toBe(branchFor(mk("AbJc")));
+  expect(branchFor(mk("AbJC"))).toMatch(/^nightshift\/abjc-[0-9a-f]{6}$/);
+});
 
 test("origin mismatch throws and does nothing", async () => {
   await expect(runCrew({ ...cfg, githubRepo: "supermacro/neverthrow" })).rejects.toThrow(

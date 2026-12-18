@@ -77,7 +77,7 @@ The unattended watch ran from `watch.start` at 18:02:02 IST to `watch.end` at 00
 
 - Cycles: 11 in that run (`watch.end` reports 11). The final report also counts an earlier cycle from a first start at 17:54 IST, so it shows 12.
 - Fixes ready to merge: 15 (pull requests 3 to 17).
-- Failed: 21 in the report. Most were the Claude plan's usage allowance running out (the report shows "allowance with the provider is used up"). 3 were a sign-in error in an earlier session.
+- Failed: 21 in the report. 13 were the Claude plan's usage allowance running out (the report shows "allowance with the provider is used up"), 3 were a Claude sign-in error in an earlier session, and 5 were git push rejections because two issue keys differing only in letter case mapped to the same branch name (fixed by adding a hash of the exact key to the branch name).
 - Skipped: the report's total (2622) counts the same backlog issue once per cycle, so it is not a count of distinct issues.
 
 Commits fc04419 (18:23 IST) and 4d86908 (18:44 IST) were separate development work; the watch process ran the code it started with and was never restarted or answered.

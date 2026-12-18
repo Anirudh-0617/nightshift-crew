@@ -1,5 +1,6 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { runAgent, type ModelProvider } from "@future-agi/omega-core";
@@ -68,8 +69,11 @@ const TEST_FILE = /(?:(?:^|\/)(?:test|tests|__tests__)\/)|(?:\.(?:test|spec)\.[a
 const json = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const filePath = (i: SonarIssue) => i.component.slice(i.component.indexOf(":") + 1);
-const branchFor = (i: SonarIssue) =>
+const legacyBranchFor = (i: SonarIssue) =>
   `nightshift/${i.key.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}`;
+// Keys are case-sensitive, so add a hash of the exact key to keep branches unique.
+export const branchFor = (i: SonarIssue) =>
+  `${legacyBranchFor(i)}-${createHash("sha256").update(i.key).digest("hex").slice(0, 6)}`;
 
 const RULES = [
   "Fix only this issue.",
@@ -173,7 +177,8 @@ export async function runCrew(
         const hasPr: SonarIssue[] = [];
         const issues = scout.issues.filter((i) => {
           if (exclude.has(i.key)) return false;
-          if (open.has(branchFor(i))) {
+          // PRs opened before the hash suffix existed use the legacy lowercased name.
+          if (open.has(branchFor(i)) || open.has(legacyBranchFor(i))) {
             hasPr.push(i);
             return false;
           }
