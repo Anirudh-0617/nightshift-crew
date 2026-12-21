@@ -1,6 +1,37 @@
-# Night Shift Crew
+# 🌙 Night Shift Crew
+
+**Your SonarQube backlog, cleared while you sleep — every fix verified by the quality gate before it counts.**
+
+[![Node](https://img.shields.io/badge/node-%3E%3D22.18-339933?logo=node.js&logoColor=white)](package.json)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)](package.json)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/Anirudh-0617/nightshift-crew?style=social)](https://github.com/Anirudh-0617/nightshift-crew/stargazers)
 
 A small team of AI agents, built on Omega (Future AGI), that works through a repository's open SonarQube issues overnight. Built for the WeMakeDevs Night Shift hackathon.
+
+## ✨ Highlights
+
+- **Scout → triage → fix → verify → report**, unattended: agents pull open SonarQube Cloud issues, fix each in its own git worktree, and the SonarQube quality gate on the resulting PR decides whether the fix counts.
+- **Crash-proof nights:** kill it mid-fix (`kill -9`) and restart with the same epoch — finished steps replay from the journal and are not redone. There's a demo script that proves it: `scripts/plug-demo.sh`.
+- **Safety rails built in:** never pushes to `main`, never force-pushes, at most 3 issues per file (≥10 lines apart), a nightly PR cap, and fixes that touch unexpected files are rejected.
+- **Morning Report:** wake up to a list of what's ready to merge, what needs a human, and what was skipped or failed.
+- **Proven in a real run:** on the night of Dec 17, 2026 the crew ran unattended for 6 h 52 min and produced 15 merge-ready fixes — see [Results](#results-night-of-dec-17-2026) and the evidence in [`docs/runs/2026-12-17/`](docs/runs/2026-12-17/).
+
+## 🚀 Quickstart
+
+Prerequisites: Node 22.18+, Tirion on your PATH, `gh` logged in, Ollama running with a tool-capable model, and a SonarQube Cloud project for the target repo.
+
+```bash
+git clone https://github.com/Anirudh-0617/nightshift-crew.git
+cd nightshift-crew
+cp nightshift.config.example.json nightshift.config.json   # edit it for your repo
+export SONAR_TOKEN=<your SonarQube Cloud token>
+npm ci && npm run build && npm run night
+```
+
+For an all-night unattended run, use [watch mode](#watch-mode). Full details in [Run it](#run-it).
+
+---
 
 ## What it does
 
@@ -95,3 +126,20 @@ Commits fc04419 (18:23 IST) and 4d86908 (18:44 IST) were separate development wo
 - TypeScript
 - vitest
 - GitHub Actions
+
+## 🗺️ Roadmap
+
+- [ ] First tagged release with a changelog
+- [ ] Screenshots / demo GIF of a night run and the Morning Report
+- [ ] More triage strategies (e.g. by rule type or estimated effort)
+- [ ] Support for additional quality gates beyond SonarQube Cloud
+
+Ideas and PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## 🤝 Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first — it covers setup (Node ≥22.18), the build/test/night/watch scripts, and the no-secrets rule for config. `npm test` runs the full vitest suite with no network and no real model, so you can verify changes offline.
+
+## 📄 License
+
+[MIT](LICENSE) © 2026 Anirudh Annaboina
