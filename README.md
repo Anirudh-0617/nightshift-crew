@@ -129,7 +129,7 @@ Commits fc04419 (18:23 IST) and 4d86908 (18:44 IST) were separate development wo
 
 ## 🗺️ Roadmap
 
-- [ ] First tagged release with a changelog
+- [x] First tagged release with a changelog ([v0.1.0](https://github.com/Anirudh-0617/nightshift-crew/releases/tag/v0.1.0))
 - [ ] Screenshots / demo GIF of a night run and the Morning Report
 - [ ] More triage strategies (e.g. by rule type or estimated effort)
 - [ ] Support for additional quality gates beyond SonarQube Cloud
